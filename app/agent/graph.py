@@ -1,0 +1,325 @@
+"""LangGraph 状态图构建（设计 8.7）
+
+6 个节点：intent_router → {policy_qa | profile_match | profile_extractor} → ... → response
+- profile_update 路径：intent_router → profile_extractor → profile_update → response
+- 节点以闭包绑定每请求依赖（AgentDeps），避免全局可变状态。
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.graph import END, StateGraph
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agent.prompts import QA_PROMPT
+from app.agent.state import AgentState
+from app.agent.tools import (
+    classify_intent,
+    extract_profile,
+    format_match_results,
+    generate_followups,
+    retrieve_policies,
+    resolve_entity,
+)
+from app.core.embedding_client import EmbeddingClient
+from app.core.llm_client import LLMClient
+from app.core.vector_store import VectorStore
+from app.models.policy import Policy
+from app.services.matcher.match_pipeline import MatchPipeline
+from app.services.profile.profile_service import ProfileService
+from app.services.profile.profile_vectorizer import ProfileVectorizer
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class AgentDeps:
+    """每请求依赖容器（节点闭包捕获）"""
+
+    db: AsyncSession
+    llm: LLMClient
+    embedding: EmbeddingClient
+    store: VectorStore
+    profile_service: ProfileService
+
+
+def _last_human_text(state: dict[str, Any]) -> str:
+    """取最近一条 HumanMessage 文本"""
+    for msg in reversed(state.get("messages") or []):
+        if isinstance(msg, HumanMessage):
+            return str(msg.content)
+    # 兜底：取最后一条消息
+    msgs = state.get("messages") or []
+    return str(msgs[-1].content) if msgs else ""
+
+
+async def _generate_qa_answer(
+    llm: LLMClient, query: str, policies: list[Policy]
+) -> str:
+    """政策问答回答：真实 LLM 优先，失败/mock 时规则兜底"""
+    context = _build_qa_context(policies)
+
+    if llm.backend_name != "mock":
+        try:
+            res = await llm.chat_completion_json(
+                messages=[
+                    {"role": "system", "content": QA_PROMPT},
+                    {
+                        "role": "user",
+                        "content": f"用户问题：{query}\n\n政策资料：\n{context}",
+                    },
+                ],
+                temperature=0.3,
+                max_tokens=1024,
+            )
+            ans = res.get("answer") or res.get("text") or res.get("content")
+            if ans:
+                return str(ans)
+        except Exception as e:
+            logger.warning("QA LLM 调用失败，规则兜底: %s", e)
+
+    # 规则兜底
+    if not policies:
+        return (
+            "目前未检索到与您问题相关的政策。可以换个关键词，"
+            "或直接告诉我您的情况，我帮您匹配适合的政策。"
+        )
+    lines = ["根据检索到的政策，为您整理如下："]
+    for i, p in enumerate(policies[:5], 1):
+        summary = ProfileVectorizer._build_policy_summary(p)
+        lines.append(f"{i}. {p.title}\n   {summary}")
+    lines.append("\n如需了解申报流程或是否符合条件，请告诉我。")
+    return "\n".join(lines)
+
+
+def _build_qa_context(policies: list[Policy]) -> str:
+    if not policies:
+        return "（未检索到相关政策）"
+    blocks = []
+    for i, p in enumerate(policies, 1):
+        summary = ProfileVectorizer._build_policy_summary(p)
+        dept = p.department or "未知部门"
+        blocks.append(
+            f"[{i}] 政策ID: {p.policy_id}\n标题: {p.title}\n发文: {dept}\n摘要: {summary}"
+        )
+    return "\n\n".join(blocks)
+
+
+def _general_answer(state: dict[str, Any]) -> str:
+    """general 意图兜底回复"""
+    text = _last_human_text(state)
+    if any(g in text for g in ("你好", "您好", "hi", "hello", "在吗")):
+        return (
+            "您好！我是福建省政策匹配助手。\n"
+            "我可以帮您：查询政策内容、匹配您能申请的补贴、更新您的画像信息。\n"
+            "试试问：「我能申请什么政策？」或「高新技术企业有什么补贴？」"
+        )
+    if any(g in text for g in ("谢谢", "感谢")):
+        return "不客气！还有其它政策问题随时问我。"
+    return (
+        "我是福建省政策匹配助手，可以帮您查询政策、匹配补贴。\n"
+        "您可以问：「我能申请什么政策？」「研发费用加计扣除怎么申请？」"
+    )
+
+
+def build_agent_graph(deps: AgentDeps):
+    """构建编译后的 Agent 状态图"""
+
+    # ---- 节点闭包 ----
+    async def intent_router(state: AgentState) -> dict:
+        text = _last_human_text(state)
+        intent, conf = await classify_intent(text, deps.llm)
+        logger.info("意图识别: %s (conf=%.2f)", intent, conf)
+        return {"intent": intent, "intent_confidence": conf}
+
+    async def profile_extractor(state: AgentState) -> dict:
+        text = _last_human_text(state)
+        extracted = await extract_profile(text, state["user_type"], deps.llm)
+        logger.info("信息提取: %s", extracted)
+        return {"extracted_info": extracted}
+
+    async def policy_qa(state: AgentState) -> dict:
+        text = _last_human_text(state)
+        policies = await retrieve_policies(
+            deps.db, text, deps.embedding, deps.store, top_k=5
+        )
+        answer = await _generate_qa_answer(deps.llm, text, policies)
+        return {"answer": answer, "messages": [AIMessage(content=answer)]}
+
+    async def profile_match(state: AgentState) -> dict:
+        user_id = state["user_id"]
+        user_type = state["user_type"]
+        _, entity, _ = await resolve_entity(deps.db, user_id)
+        if entity is None:
+            answer = (
+                "您还没有画像档案，暂时无法匹配。\n"
+                "请先告诉我您的基本情况（如地域、行业/学历、收入等），"
+                "我会帮您建立画像并匹配政策。"
+            )
+            return {"answer": answer, "messages": [AIMessage(content=answer)]}
+
+        pipeline = MatchPipeline(
+            db=deps.db,
+            llm_client=deps.llm,
+            embedding_client=deps.embedding,
+            vector_store=deps.store,
+        )
+        try:
+            result = await pipeline.match_by_user_id(user_id, top_k=10)
+        except Exception as e:
+            logger.warning("匹配失败: %s", e)
+            result = {"total": 0, "items": [], "suggestions": []}
+        text = format_match_results(result, user_type)
+        return {
+            "matched_policies": result.get("items", []),
+            "answer": text,
+            "messages": [AIMessage(content=text)],
+        }
+
+    async def profile_update(state: AgentState) -> dict:
+        extracted = state.get("extracted_info") or {}
+        user_id = state["user_id"]
+        user_type = state["user_type"]
+        _, entity, entity_id = await resolve_entity(deps.db, user_id)
+
+        if entity is None or entity_id is None:
+            answer = (
+                "您还没有画像档案，无法更新。\n"
+                "请先通过「添加个人/企业」建立画像。"
+            )
+            return {"answer": answer, "messages": [AIMessage(content=answer)]}
+
+        if not extracted:
+            answer = (
+                "没有从您的话里识别到可更新的画像字段。\n"
+                "可以更具体些吗？例如「我刚搬到福州、月薪 6000、租房住」。"
+            )
+            return {"answer": answer, "messages": [AIMessage(content=answer)]}
+
+        updated = False
+        try:
+            if user_type == "enterprise":
+                await deps.profile_service.update_enterprise(entity_id, extracted)
+            else:
+                await deps.profile_service.update_individual(entity_id, extracted)
+            updated = True
+        except Exception as e:
+            logger.warning("画像更新失败: %s", e)
+
+        # 更新后重新匹配
+        pipeline = MatchPipeline(
+            db=deps.db,
+            llm_client=deps.llm,
+            embedding_client=deps.embedding,
+            vector_store=deps.store,
+        )
+        try:
+            result = await pipeline.match_by_user_id(user_id, top_k=10)
+        except Exception as e:
+            logger.warning("更新后匹配失败: %s", e)
+            result = {"total": 0, "items": [], "suggestions": []}
+
+        prefix = "已更新您的信息。\n\n" if updated else "信息更新未完全成功。\n\n"
+        text = prefix + format_match_results(result, user_type)
+        return {
+            "profile_updated": updated,
+            "matched_policies": result.get("items", []),
+            "answer": text,
+            "messages": [AIMessage(content=text)],
+        }
+
+    async def response(state: AgentState) -> dict:
+        followups = generate_followups(
+            state.get("intent", "general"),
+            state.get("matched_policies") or [],
+            state.get("user_type", "individual"),
+        )
+        updates: dict[str, Any] = {"followup_questions": followups}
+        if not state.get("answer"):
+            answer = _general_answer(state)
+            updates["answer"] = answer
+            updates["messages"] = [AIMessage(content=answer)]
+        return updates
+
+    # ---- 路由 ----
+    def route_by_intent(state: AgentState) -> str:
+        intent = state.get("intent", "general")
+        if intent == "policy_qa":
+            return "policy_qa"
+        if intent == "profile_match":
+            return "profile_match"
+        if intent == "profile_update":
+            return "profile_extractor"
+        return "response"
+
+    # ---- 构图 ----
+    graph = StateGraph(AgentState)
+    graph.add_node("intent_router", intent_router)
+    graph.add_node("profile_extractor", profile_extractor)
+    graph.add_node("policy_qa", policy_qa)
+    graph.add_node("profile_match", profile_match)
+    graph.add_node("profile_update", profile_update)
+    graph.add_node("response", response)
+
+    graph.set_entry_point("intent_router")
+    graph.add_conditional_edges(
+        "intent_router",
+        route_by_intent,
+        {
+            "policy_qa": "policy_qa",
+            "profile_match": "profile_match",
+            "profile_extractor": "profile_extractor",
+            "response": "response",
+        },
+    )
+    graph.add_edge("profile_extractor", "profile_update")
+    graph.add_edge("policy_qa", "response")
+    graph.add_edge("profile_match", "response")
+    graph.add_edge("profile_update", "response")
+    graph.add_edge("response", END)
+
+    return graph.compile()
+
+
+def _initial_state(
+    user_id: str,
+    user_type: str,
+    session_id: str,
+    message: str,
+    prior_messages: Optional[list] = None,
+) -> dict[str, Any]:
+    """构造图初始状态"""
+    msgs: list = list(prior_messages or [])
+    msgs.append(HumanMessage(content=message))
+    return {
+        "messages": msgs,
+        "user_id": user_id,
+        "user_type": user_type,
+        "session_id": session_id,
+        "intent": "",
+        "intent_confidence": 0.0,
+        "extracted_info": {},
+        "matched_policies": [],
+        "profile_updated": False,
+        "answer": "",
+        "followup_questions": [],
+    }
+
+
+async def run_agent(
+    deps: AgentDeps,
+    user_id: str,
+    user_type: str,
+    session_id: str,
+    message: str,
+    prior_messages: Optional[list] = None,
+) -> dict[str, Any]:
+    """构建图并执行一次对话，返回最终 state"""
+    graph = build_agent_graph(deps)
+    state = _initial_state(user_id, user_type, session_id, message, prior_messages)
+    result = await graph.ainvoke(state)
+    return result

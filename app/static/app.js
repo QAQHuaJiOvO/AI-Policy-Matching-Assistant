@@ -1,0 +1,426 @@
+/**
+ * 福建省政策匹配助手 —— 前端根组件（Alpine.js）
+ *
+ * 依赖：Tailwind CDN（样式）+ Alpine.js CDN（响应式）。
+ * 仅消费后端 REST API（/api/v1/*），零构建。
+ *
+ * 视图：政策匹配 / 政策库 / 智能助手 / 数据概况。
+ */
+
+const API = '/api/v1';
+
+/** 统一 fetch 封装：自动 JSON、错误信息提取 */
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    method: opts.method || 'GET',
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const j = await res.json();
+      detail = j.detail || JSON.stringify(j);
+    } catch (_) { /* 非 JSON 错误体 */ }
+    throw new Error(`${res.status} ${detail}`);
+  }
+  return res.json();
+}
+
+// ============ 下拉选项常量（与后端规则过滤器/向量摘要字段对齐） ============
+
+// 福建省 9 市（6 位地域码，seed 数据沿用此精度；region_match 做前缀匹配）
+const CITY_OPTIONS = [
+  { code: '350100', name: '福州市' }, { code: '350200', name: '厦门市' },
+  { code: '350300', name: '莆田市' }, { code: '350400', name: '三明市' },
+  { code: '350500', name: '泉州市' }, { code: '350600', name: '漳州市' },
+  { code: '350700', name: '南平市' }, { code: '350800', name: '龙岩市' },
+  { code: '350900', name: '宁德市' },
+];
+const EDUCATION_OPTIONS = ['初中', '高中', '中专', '大专', '本科', '硕士', '博士'];
+const EMPLOYMENT_OPTIONS = [
+  { v: 'employed', l: '在职' }, { v: 'unemployed', l: '失业' },
+  { v: 'self_employed', l: '自由职业/个体' }, { v: 'student', l: '学生' },
+  { v: 'retired', l: '退休' },
+];
+const GENDER_OPTIONS = ['男', '女'];
+const HOUSING_OPTIONS = [
+  { v: 'own', l: '自有住房' }, { v: 'rent', l: '租房' }, { v: 'other', l: '其他' },
+];
+const MARITAL_OPTIONS = ['未婚', '已婚', '离异', '丧偶'];
+const REVENUE_OPTIONS = ['5000万以下', '5000万-1亿', '1亿-10亿', '10亿-50亿', '50亿-100亿', '100亿以上'];
+const SCALE_OPTIONS = ['微型企业', '小型企业', '中型企业', '大型企业'];
+
+// 数字型字段（表单 input 为 string，提交前转 number）
+const NUM_KEYS = ['employee_count', 'operating_years', 'invention_patents', 'age', 'monthly_income', 'annual_income', 'social_security_years'];
+// 逗号分隔 → 数组的字段映射（_str 后缀的临时字段 → 正式 key）
+const LIST_KEY_MAP = {
+  industry_tags_str: 'industry_tags',
+  qualifications_str: 'qualifications',
+  special_identities_str: 'special_identities',
+};
+
+// 后端标识可读名
+const BACKEND_LABEL = {
+  llm: 'LLM', embedding: 'Embedding', vector_store: '向量库',
+  enterprise_data: '企业数据', crawler: '爬虫',
+};
+
+/** 生成空画像（按用户类型） */
+function emptyProfile() {
+  return {
+    name: '', reg_address: '', industry_code: '', industry_name: '',
+    industry_tags_str: '', qualifications_str: '', revenue_estimate: '',
+    scale_level: '', employee_count: '', operating_years: '', rd_ratio: '',
+    invention_patents: '', business_scope_detail: '',
+    // 个人
+    gender: '', age: '', current_region_code: '', current_region_name: '',
+    hukou_region_code: '', education: '', employment_status: '',
+    monthly_income: '', annual_income: '', social_security_years: '',
+    marital_status: '', housing_type: '', has_house_in_city: false,
+    special_identities_str: '', has_children: false,
+  };
+}
+
+/** 示例画像（对齐 seed_data.py 的宁德时代 / 张三 / 李四） */
+const EXAMPLES = {
+  catl: { user_type: 'enterprise', profile: {
+    name: '宁德时代新能源科技股份有限公司', reg_address: '福建省宁德市蕉城区漳湾镇新港路2号',
+    industry_code: 'C3841', industry_name: '锂离子电池制造',
+    industry_tags_str: '新能源,动力电池,储能,锂电池', qualifications_str: '高新技术企业',
+    revenue_estimate: '50亿-100亿', scale_level: '大型企业', employee_count: 50000,
+    operating_years: 14, rd_ratio: '5-8%', invention_patents: 1800,
+    business_scope_detail: '锂离子电池、动力电池系统、储能系统的研发、生产和销售',
+  } },
+  zhangsan: { user_type: 'individual', profile: {
+    name: '张三', gender: '男', age: 30, current_region_code: '350100',
+    current_region_name: '福州市', hukou_region_code: '350100', education: '本科',
+    employment_status: 'employed', monthly_income: 15000, annual_income: 180000,
+    social_security_years: 5, marital_status: '未婚', housing_type: 'rent',
+    has_house_in_city: false, special_identities_str: '', has_children: false,
+  } },
+  lisi: { user_type: 'individual', profile: {
+    name: '李四', gender: '男', age: 24, current_region_code: '350100',
+    current_region_name: '福州市', hukou_region_code: '350100', education: '本科',
+    employment_status: 'employed', monthly_income: 4000, annual_income: 48000,
+    social_security_years: 1, marital_status: '未婚', housing_type: 'rent',
+    has_house_in_city: false, special_identities_str: '应届毕业生', has_children: false,
+  } },
+};
+
+/** Alpine 根组件 */
+function app() {
+  return {
+    // ---- 导航 ----
+    tabs: [
+      { key: 'match', label: '政策匹配' },
+      { key: 'policies', label: '政策库' },
+      { key: 'chat', label: '智能助手' },
+      { key: 'overview', label: '数据概况' },
+    ],
+    tab: 'match',
+
+    // ---- 后端状态 ----
+    backends: {},
+
+    // ---- 匹配表单 ----
+    form: { user_type: 'enterprise', profile: emptyProfile() },
+    matchResult: null,
+    loading: { match: false, policies: false, chat: false },
+
+    // ---- 选项（模板引用） ----
+    cityOptions: CITY_OPTIONS,
+    educationOptions: EDUCATION_OPTIONS,
+    employmentOptions: EMPLOYMENT_OPTIONS,
+    genderOptions: GENDER_OPTIONS,
+    housingOptions: HOUSING_OPTIONS,
+    maritalOptions: MARITAL_OPTIONS,
+    revenueOptions: REVENUE_OPTIONS,
+    scaleOptions: SCALE_OPTIONS,
+    examples: [
+      { key: 'catl', label: '🏢 宁德时代（企业）' },
+      { key: 'zhangsan', label: '👤 张三（个人·稳定）' },
+      { key: 'lisi', label: '👤 李四（个人·应届）' },
+    ],
+
+    // ---- 政策库 ----
+    policyFilter: { target_audience: '', level: '', keyword: '', page: 1, page_size: 12 },
+    policies: { total: 0, items: [] },
+
+    // ---- 概况 ----
+    stats: { policyTotal: 0, enterprisePolicies: 0, individualPolicies: 0 },
+
+    // ---- 对话 ----
+    chat: { userId: '', userName: '', userType: '', sessionId: '', input: '', messages: [] },
+
+    // ---- 政策详情弹窗 ----
+    policyModal: { open: false, data: null },
+
+    // ---- Toast ----
+    toasts: [],
+
+    // ============================================================
+    // 生命周期
+    // ============================================================
+    async init() {
+      await this.loadBackends();
+      this.loadOverview();
+    },
+
+    switchTab(key) {
+      this.tab = key;
+      if (key === 'policies' && !this.policies.items.length) this.loadPolicies();
+      if (key === 'overview') this.loadOverview();
+    },
+
+    // ============================================================
+    // 后端 / 概况
+    // ============================================================
+    async loadBackends() {
+      try {
+        // GET /info 为根级端点（非 /api/v1），直接 fetch
+        const res = await fetch('/info');
+        if (res.ok) {
+          const info = await res.json();
+          this.backends = info.backends || {};
+        }
+      } catch (e) { /* /info 不可用不阻塞 */ }
+    },
+
+    backendLabel(k) { return BACKEND_LABEL[k] || k; },
+
+    async loadOverview() {
+      try {
+        const all = await api('/policies?page=1&page_size=1');
+        this.stats.policyTotal = all.total || 0;
+        const ent = await api('/policies?target_audience=enterprise&page=1&page_size=1');
+        this.stats.enterprisePolicies = ent.total || 0;
+        const ind = await api('/policies?target_audience=individual&page=1&page_size=1');
+        this.stats.individualPolicies = ind.total || 0;
+      } catch (e) { /* 静默 */ }
+    },
+
+    // ============================================================
+    // 匹配
+    // ============================================================
+    setUserType(t) {
+      this.form.user_type = t;
+      this.matchResult = null;
+    },
+
+    syncRegionName() {
+      const c = this.cityOptions.find(x => x.code === this.form.profile.current_region_code);
+      this.form.profile.current_region_name = c ? c.name : '';
+    },
+
+    loadExample(key) {
+      const ex = EXAMPLES[key];
+      if (!ex) return;
+      this.form.user_type = ex.user_type;
+      // 保留所有 key（含 _str 临时字段），合并到空画像
+      this.form.profile = { ...emptyProfile(), ...ex.profile };
+      this.matchResult = null;
+      this.toast('已载入示例：' + (ex.profile.name || key), 'success');
+    },
+
+    resetForm() {
+      this.form.profile = emptyProfile();
+      this.matchResult = null;
+    },
+
+    /** 把表单原始值整理成后端 profile dict（数组化 / 数字化 / 去空） */
+    buildProfile() {
+      const raw = this.form.profile;
+      const out = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (k.endsWith('_str')) continue;            // 临时字段，单独处理
+        if (v === '' || v === null || v === undefined) continue;
+        out[k] = v;
+      }
+      // 逗号分隔字段 → 数组
+      for (const [sk, dk] of Object.entries(LIST_KEY_MAP)) {
+        const s = (raw[sk] || '').trim();
+        if (s) out[dk] = s.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+      }
+      // 数字字段转换
+      for (const nk of NUM_KEYS) {
+        if (out[nk] !== undefined && out[nk] !== '') {
+          const n = Number(out[nk]);
+          if (!Number.isNaN(n)) out[nk] = n; else delete out[nk];
+        }
+      }
+      // 布尔字段仅当 true 时携带（懒填写）
+      if (!out.has_house_in_city) delete out.has_house_in_city;
+      if (!out.has_children) delete out.has_children;
+      return out;
+    },
+
+    async runMatch() {
+      const profile = this.buildProfile();
+      if (!profile || Object.keys(profile).length === 0) {
+        this.toast('请至少填写一项画像信息', 'error');
+        return;
+      }
+      this.loading.match = true;
+      this.matchResult = null;
+      try {
+        const res = await api('/match/realtime', {
+          method: 'POST',
+          body: { user_type: this.form.user_type, profile, top_k: 20 },
+        });
+        this.matchResult = res;
+        if (!res.items || !res.items.length) this.toast('未匹配到政策', 'info');
+      } catch (e) {
+        this.toast('匹配失败：' + e.message, 'error');
+      } finally {
+        this.loading.match = false;
+      }
+    },
+
+    // ---- 结果展示辅助 ----
+    scoreColor(score) {
+      const s = Number(score) || 0;
+      if (s >= 80) return '#059669';   // emerald
+      if (s >= 60) return '#155bbf';   // gov
+      if (s >= 40) return '#d97706';   // amber
+      return '#94a3b8';                // slate
+    },
+    levelClass(level) {
+      const l = (level || '').includes('高') ? 'high'
+        : (level || '').includes('中') ? 'mid'
+        : (level || '').includes('低') ? 'low' : 'unk';
+      return {
+        high: 'bg-emerald-100 text-emerald-700',
+        mid: 'bg-gov-50 text-gov-700',
+        low: 'bg-amber-100 text-amber-700',
+        unk: 'bg-slate-100 text-slate-500',
+      }[l];
+    },
+    condClass(met) {
+      if (met === true) return 'bg-emerald-100 text-emerald-600';
+      if (met === false) return 'bg-red-100 text-red-500';
+      return 'bg-slate-100 text-slate-400';
+    },
+
+    // ============================================================
+    // 政策库
+    // ============================================================
+    resetPolicyPage() { this.policyFilter.page = 1; },
+
+    get policyPages() {
+      return Math.max(1, Math.ceil(this.policies.total / this.policyFilter.page_size));
+    },
+
+    async loadPolicies() {
+      this.loading.policies = true;
+      try {
+        const f = this.policyFilter;
+        const qs = new URLSearchParams({
+          page: f.page, page_size: f.page_size,
+        });
+        if (f.target_audience) qs.set('target_audience', f.target_audience);
+        if (f.level) qs.set('level', f.level);
+        if (f.keyword) qs.set('keyword', f.keyword);
+        const res = await api('/policies?' + qs.toString());
+        this.policies = res;
+      } catch (e) {
+        this.toast('加载政策失败：' + e.message, 'error');
+      } finally {
+        this.loading.policies = false;
+      }
+    },
+
+    async openPolicy(id) {
+      try {
+        const p = await api('/policies/' + encodeURIComponent(id));
+        this.policyModal.data = p;
+        this.policyModal.open = true;
+      } catch (e) {
+        this.toast('加载详情失败：' + e.message, 'error');
+      }
+    },
+
+    levelBadgeClass(level) {
+      const l = level || '';
+      if (l.includes('国家')) return 'bg-red-100 text-red-600';
+      if (l.includes('省')) return 'bg-gov-50 text-gov-700';
+      if (l.includes('市')) return 'bg-emerald-50 text-emerald-700';
+      return 'bg-slate-100 text-slate-500';
+    },
+
+    formatParse(obj) {
+      try { return JSON.stringify(obj, null, 2); } catch (_) { return String(obj); }
+    },
+
+    // ============================================================
+    // 对话
+    // ============================================================
+    async loadUser() {
+      if (!this.chat.userId.trim()) { this.toast('请输入用户ID', 'error'); return; }
+      try {
+        const u = await api('/users/me?user_id=' + encodeURIComponent(this.chat.userId.trim()));
+        this.chat.userName = u.name || '(未命名)';
+        this.chat.userType = u.user_type || '';
+        this.toast('已载入用户', 'success');
+      } catch (e) {
+        this.toast('用户不存在或加载失败', 'error');
+      }
+    },
+
+    async sendChat(presetText) {
+      const text = (presetText !== undefined ? presetText : this.chat.input).trim();
+      if (!text) return;
+      if (!this.chat.userId.trim()) { this.toast('请先输入用户ID', 'error'); return; }
+      this.chat.input = '';
+      this.chat.messages.push({ role: 'user', content: text });
+      this.loading.chat = true;
+      this.$nextTick(() => this.scrollChat());
+      try {
+        const body = { user_id: this.chat.userId.trim(), message: text };
+        if (this.chat.sessionId) body.session_id = this.chat.sessionId;
+        const res = await api('/chat', { method: 'POST', body });
+        this.chat.sessionId = res.session_id;
+        this.chat.messages.push({
+          role: 'assistant',
+          content: res.answer || '(无回复)',
+          intent: res.intent || '',
+          followups: res.followup_questions || [],
+          policies: res.matched_policies || [],
+        });
+      } catch (e) {
+        this.chat.messages.push({ role: 'assistant', content: '⚠ 对话失败：' + e.message });
+      } finally {
+        this.loading.chat = false;
+        this.$nextTick(() => this.scrollChat());
+      }
+    },
+
+    async clearHistory() {
+      if (!this.chat.sessionId) { this.chat.messages = []; return; }
+      try {
+        await api('/chat/' + encodeURIComponent(this.chat.sessionId) + '/history', { method: 'DELETE' });
+        this.chat.messages = [];
+        this.toast('已清空历史', 'success');
+      } catch (e) {
+        this.toast('清空失败：' + e.message, 'error');
+      }
+    },
+
+    scrollChat() {
+      const box = this.$refs.chatBox;
+      if (box) box.scrollTop = box.scrollHeight;
+    },
+
+    // ============================================================
+    // Toast
+    // ============================================================
+    toast(msg, type = 'info') {
+      const id = Date.now() + Math.random();
+      this.toasts.push({ id, msg, type });
+      setTimeout(() => { this.toasts = this.toasts.filter(t => t.id !== id); }, 3500);
+    },
+  };
+}
+
+// 暴露给 Alpine 的 x-data="app()"
+window.app = app;

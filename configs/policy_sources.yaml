@@ -1,0 +1,254 @@
+# 政策源配置（选择器驱动）
+#
+# 设计 4.1 政策数据源分类：惠企国家/地方、个人国家/地方。
+# 本配置已通过 httpx 实测，所有 enabled=true 源的 list_item 选择器均已对照
+# 实际页面 DOM 校准，detail_content 统一为 div.TRS_Editor（TRS CMS 政府站通用）。
+#
+# 实测发现各站列表容器并不完全一致，需按站定制 list_item：
+#   - rsj.longyan.gov.cn / gxt.fujian.gov.cn / kjt.fujian.gov.cn:  div.list_base li
+#   - rst.fujian.gov.cn:                         ul.clearflx.nyncgl-box-list li
+#   - www.fujian.gov.cn:                         ul.list-sm-gl li
+#
+# 单源选择器失效不阻塞整批，会单独 try/except + warning。
+# requires_js=true 的源会被 httpx 跳过并告警。
+# enabled=false 的源会被 load_sources() 直接过滤，保留作为占位 / 待二次校准。
+#
+# 当前覆盖：6 个 Tier-1 enabled=true（5 个福建省厅/市局 + 1 个福建省科技厅）
+# 设计 4.1 表覆盖率：惠企-地方级 福建省内 3/3 部门（政府/工信厅/科技厅），
+# 个人-地方级 福建省内 人社局/人社厅。国家级 8 部委、其他省市、付费源 未做。
+
+sources:
+  # ============================================================
+  # Tier 1：已实测静态 HTML 含政策列表（高优先级）
+  # ============================================================
+
+  # ---- 个人-地方级（市级） ----
+  - name: 龙岩市人社局-政策文件
+    target_audience: individual
+    level: 市级
+    region_code: "3508"
+    region_name: 龙岩市
+    base_url: https://rsj.longyan.gov.cn
+    list_url: https://rsj.longyan.gov.cn/zwgk/zcwj/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "div.list_base li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: "div.info span"
+
+  - name: 龙岩市人社局-政策解读
+    target_audience: individual
+    level: 市级
+    region_code: "3508"
+    region_name: 龙岩市
+    base_url: https://rsj.longyan.gov.cn
+    list_url: https://rsj.longyan.gov.cn/zwgk/zcjd/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "div.list_base li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: "div.info span"
+
+  # ---- 个人-地方级（省级） ----
+  - name: 福建省人社厅-部门政策解读
+    target_audience: individual
+    level: 省级
+    region_code: "35"
+    region_name: 福建省
+    base_url: https://rst.fujian.gov.cn
+    list_url: https://rst.fujian.gov.cn/zcjd/zcjd/bmzcwjjd/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "ul.clearflx.nyncgl-box-list li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: "div.info span"
+
+  # ---- 惠企-地方级（省级） ----
+  - name: 福建省政府-省政府文件
+    target_audience: enterprise
+    level: 省级
+    region_code: "35"
+    region_name: 福建省
+    base_url: https://www.fujian.gov.cn
+    list_url: https://www.fujian.gov.cn/zwgk/zxwj/szfwj/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "ul.list-sm-gl li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: "div.info span"
+
+  - name: 福建省工信厅-公告通知
+    target_audience: enterprise
+    level: 省级
+    region_code: "35"
+    region_name: 福建省
+    base_url: https://gxt.fujian.gov.cn
+    list_url: https://gxt.fujian.gov.cn/zwgk/gsgg/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "div.list_base li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: "div.info span"
+
+  # ============================================================
+  # Tier 2：URL 二次校准结果（2026-06-17）
+  # ============================================================
+
+  # 福建省科技厅-政策文件：已实测通过。
+  # - list_url: https://kjt.fujian.gov.cn/xxgk/zcwj/
+  # - list_item: div.list_base li（108 条候选，含 2024-2026 政策原文）
+  # - detail_content: div.TRS_Editor（与其他福建省厅站一致，详情正文 len≈2000）
+  # - 与福建省工信厅 selectors 完全可复用。
+  - name: 福建省科技厅-政策文件
+    target_audience: enterprise
+    level: 省级
+    region_code: "35"
+    region_name: 福建省
+    base_url: https://kjt.fujian.gov.cn
+    list_url: https://kjt.fujian.gov.cn/xxgk/zcwj/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "div.list_base li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: "div.info span"
+
+  # 龙岩市政府-市政府文件：本轮校准失败，保留 enabled=false。
+  # 原因：市政府文件实际发布在信息公开子站 xxgk.longyan.gov.cn/srmzf/szfwj/，
+  # 实测该子站是 SPA（页面 title 正确但政策列表由 JS 异步加载，静态抓取只返回
+  # 导航菜单 91 个 <li>，无 t2025/t2026 政策原文链接）。主站候选路径
+  # /gk/flgk/zfwj/ 实测 404，/gk/zcwjk/ 返回无列表内容。
+  # 按本轮「跳过 requires_js」策略，标记 requires_js=true，留待将来接入 playwright。
+  - name: 龙岩市政府-市政府文件
+    target_audience: enterprise
+    level: 市级
+    region_code: "3508"
+    region_name: 龙岩市
+    base_url: https://www.longyan.gov.cn
+    list_url: "http://xxgk.longyan.gov.cn/srmzf/szfwj/"  # SPA，需 playwright 渲染
+    requires_js: true
+    enabled: false
+    selectors: {}
+
+  # ============================================================
+  # Tier 3：国家级部委（CMS 异构，逐站定制选择器）
+  # 2026-06-23 校准：实测 4 个可静态抓取，4 个需 JS 渲染引擎
+  # ============================================================
+
+  # ---- 科技部（法规政策） ----
+  # 列表 ul.list_common.a_list > li，详情 div.content（class 含 content）
+  - name: 科技部-法规政策
+    target_audience: enterprise
+    level: 国家级
+    region_code: "00"
+    region_name: 全国
+    base_url: https://www.most.gov.cn
+    list_url: https://www.most.gov.cn/xxgk/xinxifenlei/fdzdgknr/fgzc/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "ul.list_common.a_list li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div[class*=\"content\"]"
+      detail_title: ""
+
+  # ---- 财政部（政策发布） ----
+  # 列表 ul.xwfb_listbox > li，详情 div.TRS_Editor（子站 kjs/jjs 等域名）
+  # 注：部分子站（如 kjs）有 iframe 反爬，但多数子站可正常抓取
+  - name: 财政部-政策发布
+    target_audience: enterprise
+    level: 国家级
+    region_code: "00"
+    region_name: 全国
+    base_url: https://www.mof.gov.cn
+    list_url: https://www.mof.gov.cn/zhengwuxinxi/zhengcefabu/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "ul.xwfb_listbox li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: ""
+
+  # ---- 住建部（部门规章） ----
+  # 列表 ul > li.date，详情 div.content（class 含 content）
+  - name: 住建部-部门规章
+    target_audience: enterprise
+    level: 国家级
+    region_code: "00"
+    region_name: 全国
+    base_url: https://www.mohurd.gov.cn
+    list_url: https://www.mohurd.gov.cn/gongkai/fdzdgknr/zfhcxjsbwj/index.html
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "ul li.date"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div[class*=\"content\"]"
+      detail_title: ""
+      detail_doc_number: ""
+
+  # ---- 教育部（部门文件） ----
+  # 列表 div.scy_lbsj-right-nr > ul > li，详情 h1 + div.TRS_Editor
+  - name: 教育部-部门文件
+    target_audience: individual
+    level: 国家级
+    region_code: "00"
+    region_name: 全国
+    base_url: https://www.moe.gov.cn
+    list_url: https://www.moe.gov.cn/jyb_xxgk/s5743/s5746/
+    requires_js: false
+    enabled: true
+    selectors:
+      list_item: "div.scy_lbsj-right-nr li"
+      link: "a"
+      title: "a"
+      date_text: "span"
+      detail_content: "div.TRS_Editor"
+      detail_title: "h1"
+      detail_doc_number: ""
+
+  # ============================================================
+  # 以下 4 个部委因全站 JS 反爬 / AJAX 动态渲染，httpx 无法抓取，
+  # 已废弃。需 playwright/Selenium 等浏览器引擎才能接入。
+  # ============================================================
+  # 国务院（AJAX 动态渲染）
+  # 工信部（跳转至 search 前端渲染页）
+  # 人社部（JS cookie 反爬验证 EO_Bot_Ssid）
+  # 卫健委（412 反爬 + 混淆 JS）

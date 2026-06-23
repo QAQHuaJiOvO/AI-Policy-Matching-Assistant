@@ -1,0 +1,111 @@
+"""个人 API"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_db
+from app.core.exceptions import NotFoundError
+from app.core.embedding_client import get_embedding_client
+from app.core.enterprise_data_service import get_enterprise_data_service
+from app.core.vector_store import get_vector_store
+from app.schemas.individual import (
+    IndividualCreateRequest,
+    IndividualResponse,
+    IndividualUpdateRequest,
+)
+from app.schemas.match import MatchResponse
+from app.services.matcher.match_pipeline import MatchPipeline
+from app.services.profile.profile_service import ProfileService
+
+router = APIRouter(prefix="/individuals", tags=["个人"])
+
+
+@router.post("", response_model=IndividualResponse)
+async def create_individual(
+    req: IndividualCreateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """创建个人档案"""
+    service = ProfileService(
+        db=db,
+        data_service=get_enterprise_data_service(),
+        embedding_client=get_embedding_client(),
+        vector_store=get_vector_store(),
+    )
+    ind, info = await service.create_individual(
+        user_id=req.user_id,
+        profile_data=req.model_dump(exclude_none=True),
+    )
+    await db.flush()
+    return IndividualResponse.model_validate(ind)
+
+
+@router.get("/{individual_id}", response_model=IndividualResponse)
+async def get_individual(
+    individual_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """获取个人画像"""
+    service = ProfileService(
+        db=db,
+        data_service=get_enterprise_data_service(),
+        embedding_client=get_embedding_client(),
+        vector_store=get_vector_store(),
+    )
+    try:
+        ind = await service.get_individual(individual_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=e.message)
+    return IndividualResponse.model_validate(ind)
+
+
+@router.put("/{individual_id}", response_model=IndividualResponse)
+async def update_individual(
+    individual_id: str,
+    req: IndividualUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """更新个人档案"""
+    service = ProfileService(
+        db=db,
+        data_service=get_enterprise_data_service(),
+        embedding_client=get_embedding_client(),
+        vector_store=get_vector_store(),
+    )
+    try:
+        ind, info = await service.update_individual(
+            individual_id, req.model_dump(exclude_none=True)
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=e.message)
+    return IndividualResponse.model_validate(ind)
+
+
+@router.get("/{individual_id}/recommendations", response_model=MatchResponse)
+async def get_recommendations(
+    individual_id: str,
+    top_k: int = 20,
+    db: AsyncSession = Depends(get_db),
+):
+    """获取个人政策推荐"""
+    service = ProfileService(
+        db=db,
+        data_service=get_enterprise_data_service(),
+        embedding_client=get_embedding_client(),
+        vector_store=get_vector_store(),
+    )
+    try:
+        ind = await service.get_individual(individual_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=e.message)
+
+    pipeline = MatchPipeline(db=db)
+    result = await pipeline.match_realtime(
+        user_type="individual",
+        profile=pipeline._individual_to_dict(ind),
+        top_k=top_k,
+        user_id=ind.user_id,
+    )
+    return MatchResponse(**result)
