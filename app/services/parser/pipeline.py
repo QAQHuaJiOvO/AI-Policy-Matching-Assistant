@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Any, Optional
@@ -50,6 +51,9 @@ class ParsePipeline:
         self.vectorizer = ProfileVectorizer(self.embedding, self.store)
         self._llm_extractor: Optional[LLMExtractor] = None
         self._mock_extractor: Optional[MockPolicyExtractor] = None
+        # LLM 拆解并发限流（与精细匹配 LLMFineMatcher 同款配置）：
+        # Semaphore 限并发请求数，wait_for 超时降级。max(1,...) 防御 0/负值，=1 退化为串行。
+        self._semaphore = asyncio.Semaphore(max(1, settings.LLM_BATCH_CONCURRENCY))
 
     @property
     def use_mock(self) -> bool:
@@ -86,6 +90,9 @@ class ParsePipeline:
     ) -> dict[str, Any]:
         """执行拆解
 
+        两阶段：并发 LLM 拆解（瓶颈在外部 LLM 调用）→ 串行校验/写库/向量化。
+        AsyncSession 不支持并发 flush，故 DB 写回必须串行。
+
         Args:
             policy_id: 单条处理（None=按 pending 批量）
             limit: 批量处理上限
@@ -112,14 +119,30 @@ class ParsePipeline:
             pending = await self.list_pending(limit=limit)
 
         total = len(pending)
+        if total == 0:
+            return {
+                "total": 0,
+                "parsed": 0,
+                "needs_review": 0,
+                "failed": 0,
+                "used_backend": "mock" if self.use_mock else self.llm.backend_name,
+                "sample_policy_id": None,
+                "sample_target_audience": None,
+                "sample_policy_types": [],
+            }
+
+        # 2. 并发：LLM 拆解（仅并发外部 LLM 调用，不碰数据库）
+        #    Semaphore 限流 + wait_for 超时降级，与精细匹配同款
+        items = await self._extract_concurrent(pending)
+
+        # 3. 串行：校验 + 写回 DB + flush + 向量化
         parsed = 0
         needs_review = 0
         failed = 0
         sample: Optional[Policy] = None
-
-        for pol in pending:
+        for pol, text, raw, llm_conf, backend_tag in items:
             try:
-                ok = await self._process_one(pol)
+                ok = await self._finalize_one(pol, text, raw, llm_conf, backend_tag)
                 if ok is None:
                     failed += 1
                 elif ok:
@@ -133,9 +156,7 @@ class ParsePipeline:
             except Exception as e:
                 logger.exception("拆解失败 policy_id=%s: %s", pol.policy_id, e)
                 pol.parse_status = "failed"
-                pol.parse_model = (
-                    "mock" if self.use_mock else self.llm.backend_name
-                )
+                pol.parse_model = backend_tag
                 failed += 1
             await self.db.flush()
 
@@ -150,35 +171,90 @@ class ParsePipeline:
             "sample_policy_types": sample.policy_types if sample else [],
         }
 
-    # ---- 单条处理 ----
-    async def _process_one(self, pol: Policy) -> Optional[bool]:
-        """处理单条政策
+    # ---- 并发：LLM 拆解 ----
+    async def _extract_concurrent(
+        self, pending: list[Policy]
+    ) -> list[tuple[Policy, Optional[str], Optional[dict[str, Any]], float, str]]:
+        """并发执行 LLM 拆解（仅并发外部 LLM 调用，不碰数据库）
+
+        与精细匹配（LLMFineMatcher）同款限流/超时机制：
+        - Semaphore(LLM_BATCH_CONCURRENCY) 限并发请求数
+        - wait_for(LLM_BATCH_TIMEOUT) 单条超时降级，超时/异常标记失败、不阻断批次
+
+        Returns:
+            list，顺序与 pending 严格对齐；每项
+            (pol, text, raw, llm_conf, backend_tag)
+            - text 为 None：正文为空或拆解超时/异常（→ 失败）
+        """
+        async def _one(pol: Policy):
+            text = preprocess(pol.content_text or "")
+            if not text:
+                logger.warning("政策正文为空: %s", pol.policy_id)
+                return pol, None, None, 0.0, (
+                    "mock" if self.use_mock else self.llm.backend_name
+                )
+
+            audience_hint = pol.target_audience
+            async with self._semaphore:
+                try:
+                    if self.use_mock:
+                        raw, llm_conf = await asyncio.wait_for(
+                            self.mock_extractor.extract(text, pol.title, audience_hint),
+                            timeout=settings.LLM_BATCH_TIMEOUT,
+                        )
+                        backend_tag = "mock"
+                    else:
+                        raw, llm_conf = await asyncio.wait_for(
+                            self.llm_extractor.extract(text, pol.title, audience_hint),
+                            timeout=settings.LLM_BATCH_TIMEOUT,
+                        )
+                        backend_tag = self.llm.backend_name
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "政策拆解超时(%ss) policy_id=%s，标记失败",
+                        settings.LLM_BATCH_TIMEOUT,
+                        pol.policy_id,
+                    )
+                    return pol, None, None, 0.0, (
+                        "mock" if self.use_mock else self.llm.backend_name
+                    )
+                except Exception as e:
+                    logger.warning("政策拆解异常 policy_id=%s: %s", pol.policy_id, e)
+                    return pol, None, None, 0.0, (
+                        "mock" if self.use_mock else self.llm.backend_name
+                    )
+            return pol, text, raw, llm_conf, backend_tag
+
+        return await asyncio.gather(*[_one(pol) for pol in pending])
+
+    # ---- 串行：校验 + 写回 + 向量化 ----
+    async def _finalize_one(
+        self,
+        pol: Policy,
+        text: Optional[str],
+        raw: Optional[dict[str, Any]],
+        llm_conf: float,
+        backend_tag: str,
+    ) -> Optional[bool]:
+        """串行收尾：校验 + 写回 DB + 向量化（须在 DB 串行阶段调用）
+
+        preprocess + extract 已在并发段完成。
 
         Returns:
             True=parsed；False=needs_review；None=failed
         """
-        text = preprocess(pol.content_text or "")
-        if not text:
-            logger.warning("政策正文为空: %s", pol.policy_id)
+        # 正文为空或拆解超时/异常
+        if not text or raw is None:
             pol.parse_status = "failed"
-            pol.parse_model = "mock" if self.use_mock else self.llm.backend_name
+            pol.parse_model = backend_tag
             return None
 
         audience_hint = pol.target_audience
 
-        if self.use_mock:
-            raw, llm_conf = await self.mock_extractor.extract(
-                text, pol.title, audience_hint
-            )
-            backend_tag = "mock"
-        else:
-            raw, llm_conf = await self.llm_extractor.extract(
-                text, pol.title, audience_hint
-            )
-            backend_tag = self.llm.backend_name
-
         # 强制清洗校验
-        clean, conf, needs_review = validate(raw, raw.get("target_audience") or audience_hint)
+        clean, conf, needs_review = validate(
+            raw, raw.get("target_audience") or audience_hint
+        )
 
         # 合并 LLM 自评与后校验兜底
         if not raw.get("confidence"):
