@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
 from typing import Any
 
+from app.config import settings
 from app.core.llm_client import LLMClient, MockLLMClient
 from app.core.exceptions import LLMError
 
@@ -32,6 +34,9 @@ class LLMFineMatcher:
         self.llm = llm_client
         self._enterprise_prompt = self._load_prompt(ENTERPRISE_PROMPT_FILE)
         self._individual_prompt = self._load_prompt(INDIVIDUAL_PROMPT_FILE)
+        # 批次并发限流（Python 3.12 下 Semaphore 可在 __init__ 安全创建；
+        # max(1, ...) 防御 0/负值；=1 时退化为串行，等价原实现）
+        self._semaphore = asyncio.Semaphore(max(1, settings.LLM_BATCH_CONCURRENCY))
 
     def _load_prompt(self, path: Path) -> str:
         """加载 prompt 模板"""
@@ -47,9 +52,11 @@ class LLMFineMatcher:
         policies: list[dict[str, Any]],
         user_type: str,
     ) -> list[dict[str, Any]]:
-        """批量精细匹配
+        """批量精细匹配（并发执行各批次）
 
-        每次 BATCH_SIZE 个政策发给 LLM，控制 token。
+        每次 BATCH_SIZE 个政策发给 LLM，控制 token。多批并发，
+        单批超时/失败自动降级 MockLLM；结果按批次顺序拼接（gather 保序），
+        与原串行实现的结果顺序一致。
 
         Returns:
             匹配结果列表
@@ -57,36 +64,49 @@ class LLMFineMatcher:
         if not policies:
             return []
 
-        all_results: list[dict[str, Any]] = []
+        batches = [
+            policies[i : i + BATCH_SIZE]
+            for i in range(0, len(policies), BATCH_SIZE)
+        ]
+        coros = [
+            self._match_batch_with_fallback(profile, batch, user_type)
+            for batch in batches
+        ]
+        # gather 保序：返回结果顺序与 batches 一致
+        batch_results = await asyncio.gather(*coros)
 
-        # 分批处理
-        for i in range(0, len(policies), BATCH_SIZE):
-            batch = policies[i : i + BATCH_SIZE]
+        all_results: list[dict[str, Any]] = []
+        for results in batch_results:
+            all_results.extend(results)
+        return all_results
+
+    async def _match_batch_with_fallback(
+        self,
+        profile: dict[str, Any],
+        policies: list[dict[str, Any]],
+        user_type: str,
+    ) -> list[dict[str, Any]]:
+        """单批匹配 + 超时/失败降级 Mock（并发执行单元）
+
+        含 Semaphore 限流，避免打满 LLM 后端的并发配额。
+        """
+        async with self._semaphore:
             try:
-                batch_results = await self._match_single_batch(
-                    profile, batch, user_type, retry=0
+                return await self._match_single_batch(
+                    profile, policies, user_type, retry=0
                 )
-                all_results.extend(batch_results)
             except (LLMError, Exception) as e:
-                logger.warning(
-                    "LLM 批次 %d-%d 匹配失败: %s，降级 MockLLM",
-                    i,
-                    i + len(batch),
-                    e,
-                )
-                # 降级 Mock
+                logger.warning("LLM 批次匹配失败，降级 MockLLM: %s", e)
                 mock = MockLLMClient()
                 context = json.dumps(
-                    {"profile": profile, "policies": batch},
+                    {"profile": profile, "policies": policies},
                     ensure_ascii=False,
                     default=str,
                 )
                 mock_result = await mock.chat_completion_json(
                     messages=[{"role": "user", "content": context}]
                 )
-                all_results.extend(mock_result.get("results", []))
-
-        return all_results
+                return mock_result.get("results", [])
 
     async def _match_single_batch(
         self,
@@ -95,15 +115,23 @@ class LLMFineMatcher:
         user_type: str,
         retry: int = 0,
     ) -> list[dict[str, Any]]:
-        """单批次匹配（含重试）"""
+        """单批次匹配（含重试 + 单批超时）"""
         try:
             messages = self._build_match_prompt(profile, policies, user_type)
-            result = await self.llm.chat_completion_json(
-                messages=messages,
-                temperature=0.2,
-                max_tokens=4096,
+            result = await asyncio.wait_for(
+                self.llm.chat_completion_json(
+                    messages=messages,
+                    temperature=0.2,
+                    max_tokens=4096,
+                ),
+                timeout=settings.LLM_BATCH_TIMEOUT,
             )
             return self._parse_response(result, policies)
+        except asyncio.TimeoutError as e:
+            # 单批超时：转 LLMError，由 _match_batch_with_fallback 降级 Mock
+            raise LLMError(
+                f"单批 LLM 调用超时({settings.LLM_BATCH_TIMEOUT}s)"
+            ) from e
         except Exception as e:
             if retry < 1:
                 logger.warning("LLM 调用失败，重试 1 次: %s", e)

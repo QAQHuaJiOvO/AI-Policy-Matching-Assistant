@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     LLM_API_KEY: str = ""
     LLM_MODEL: str = "qwen-plus"
+    # 精细匹配调优（批次并发 + 单批超时降级）
+    LLM_BATCH_CONCURRENCY: int = 4  # 批次并发数；1=等价串行（实测 autodl concurrency=4 最优：466s→120s）
+    LLM_BATCH_TIMEOUT: float = 180.0  # 单批 LLM 调用超时（秒），超时降级 Mock
 
     # ---- Embedding（DashScope text-embedding-v3, 1024 维）----
     EMBEDDING_BACKEND: str = "openai_compatible"  # openai_compatible / mock
