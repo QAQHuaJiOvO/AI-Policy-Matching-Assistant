@@ -278,6 +278,16 @@ function app() {
     },
 
     // ---- 结果展示辅助 ----
+    /** 展示用匹配结果：仅保留 match_score ≥ 60（低分不在列表展示） */
+    get displayMatches() {
+      const items = (this.matchResult && this.matchResult.items) || [];
+      return items.filter(i => (Number(i.match_score) || 0) >= 60);
+    },
+    /** 只返回未满足（有风险）的条件，供卡片「需关注」展示 */
+    riskyConditions(item) {
+      const conds = (item && item.condition_analysis) || [];
+      return conds.filter(c => c.met === false);
+    },
     scoreColor(score) {
       const s = Number(score) || 0;
       if (s >= 80) return '#059669';   // emerald

@@ -14,7 +14,7 @@
 
 ## 输出要求
 
-对每个政策，输出以下结构：
+对每个政策，输出以下结构（精简版：match_level / recommendation 由系统按分数推导，无需输出）：
 
 ```json
 {{
@@ -22,37 +22,10 @@
     {{
       "policy_id": "pol_xxx",
       "match_score": 92,
-      "match_level": "高度匹配",
-      "recommendation": "建议申报",
       "condition_analysis": [
-        {{
-          "condition": "学历要求",
-          "policy_requirement": "本科及以上",
-          "entity_status": "本科",
-          "met": true,
-          "explanation": "学历符合要求"
-        }},
-        {{
-          "condition": "就业状态",
-          "policy_requirement": "应届毕业生",
-          "entity_status": "应届毕业生",
-          "met": true,
-          "explanation": "符合应届毕业生身份"
-        }},
-        {{
-          "condition": "地域要求",
-          "policy_requirement": "福州市",
-          "entity_status": "福州",
-          "met": true,
-          "explanation": "居住地在福州，符合要求"
-        }},
-        {{
-          "condition": "住房要求",
-          "policy_requirement": "无自有住房",
-          "entity_status": "租房",
-          "met": true,
-          "explanation": "在工作城市无自有住房"
-        }}
+        {{"condition": "学历要求", "met": true}},
+        {{"condition": "就业状态", "met": true}},
+        {{"condition": "住房要求", "met": false, "explanation": "要求无自有住房，个人住房情况信息不足"}}
       ],
       "support_summary": "每月1500元租房补贴，最长24个月",
       "risk_notes": []
@@ -63,27 +36,19 @@
 
 ## 评分标准
 
-- **match_score (0-100)**: 综合匹配度
+- **match_score (0-100)**: 综合匹配度（系统据此自动推导 match_level / recommendation）
   - 90-100: 完全符合所有条件
   - 75-89: 大部分条件满足
   - 60-74: 基本满足但有部分差距
   - 40-59: 有关键条件不满足
   - 0-39: 明显不符合
 
-- **match_level**:
-  - "高度匹配" (≥80)
-  - "中度匹配" (60-79)
-  - "低度匹配" (40-59)
+## 输出约束（控制篇幅，逐条遵守）
 
-- **recommendation**:
-  - "建议申报" (高度匹配)
-  - "关注申报" (中度匹配)
-  - "暂不申报" (低度匹配)
-
-## 注意事项
-
-1. 个人未填写的字段不要判定为不满足，在 explanation 中标注"信息不足，建议补充"
-2. condition_analysis 要覆盖政策的主要条件（年龄/学历/就业/地域/住房/收入/特殊身份等）
-3. support_summary 要用简洁语言概括政策支持内容
-4. risk_notes 列出需要人工确认的风险点
-5. 只输出 JSON，不要额外解释
+1. 只输出 5 个字段：`policy_id` / `match_score` / `condition_analysis` / `support_summary` / `risk_notes`；**不要输出 match_level、recommendation**（系统按分数推导）。
+2. `condition_analysis` 只列关键条件（年龄/学历/就业/地域/住房/收入/特殊身份等），**最多 5 条**。每条只给 `condition` + `met`：
+   - 满足：`{"condition": "...", "met": true}`，**不写 explanation**。
+   - 不满足或信息缺失：加 `explanation`（≤20 字）。**信息缺失时 explanation 必须含「信息不足」或「未填写」**（系统据此提示用户补全画像）；明确不满足则简述原因。
+3. 个人未填写字段不要判为不满足，explanation 标「信息不足」。
+4. `support_summary` ≤25 字概括支持内容；`risk_notes` ≤2 条，无则输出空数组 `[]`。
+5. 只输出 JSON，不要额外解释。

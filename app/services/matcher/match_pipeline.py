@@ -142,13 +142,17 @@ class MatchPipeline:
             profile, policies_data, user_type
         )
 
-        # 6. 补充申报截止信息
+        # 6. 补充申报截止信息 + 卡片展示元数据（受理部门/年度/地区/级别）
         pol_map = {p.policy_id: p for p in candidates}
         for r in llm_results:
             pol = pol_map.get(r.get("policy_id"))
             if pol:
                 r["application_deadline"] = pol.expiry_date
                 r["days_remaining"] = _calc_days_remaining(pol.expiry_date)
+                r["department"] = pol.department or ""
+                r["region_name"] = pol.region_name or ""
+                r["publish_year"] = pol.publish_date.year if pol.publish_date else None
+                r["level"] = pol.level or ""
 
         # 7. 排序
         ranked = ranker.rank(llm_results)[:top_k]

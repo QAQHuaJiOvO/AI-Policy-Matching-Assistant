@@ -31,6 +31,10 @@ class MatchItem(BaseModel):
     risk_notes: List[str] = Field(default_factory=list)
     application_deadline: Optional[date] = None
     days_remaining: Optional[int] = None
+    department: str = ""
+    region_name: str = ""
+    publish_year: Optional[int] = None
+    level: str = ""
 
 
 class MatchResultResponse(MatchItem):
