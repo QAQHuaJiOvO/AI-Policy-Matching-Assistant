@@ -51,3 +51,6 @@ desktop.ini
 *.tmp
 *.bak
 *.swp
+
+# 参考素材图片（不进代码库）
+images/
