@@ -60,6 +60,7 @@ class MatchPipeline:
         profile: dict[str, Any],
         top_k: int = 20,
         user_id: Optional[str] = None,
+        on_batch: Any = None,
     ) -> dict[str, Any]:
         """实时匹配（用户传入画像信息，不强制保存）
 
@@ -139,7 +140,7 @@ class MatchPipeline:
         ]
 
         llm_results = await self.fine_matcher.match_batch(
-            profile, policies_data, user_type
+            profile, policies_data, user_type, on_batch=on_batch
         )
 
         # 6. 补充申报截止信息 + 卡片展示元数据（受理部门/年度/地区/级别）

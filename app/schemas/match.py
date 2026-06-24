@@ -64,6 +64,23 @@ class MatchResponse(BaseModel):
     used_embedding_backend: str = ""
 
 
+class MatchTaskResponse(BaseModel):
+    """匹配任务提交响应（异步任务化）"""
+
+    task_id: str = ""
+    status: str = "pending"  # pending/running/done/failed
+    result: Optional[MatchResponse] = None  # Redis 不可用同步降级时直接携带
+
+
+class MatchTaskStatusResponse(BaseModel):
+    """匹配任务状态查询响应（轮询 / 断线重连兜底）"""
+
+    task_id: str
+    status: str  # pending/running/done/failed
+    result: Optional[MatchResponse] = None  # done 时携带
+    error: str = ""  # failed 时携带
+
+
 class MatchListResponse(BaseModel):
     """匹配列表"""
 

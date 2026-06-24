@@ -40,8 +40,13 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     LLM_API_KEY: str = ""
     LLM_MODEL: str = "qwen-plus"
-    # 精细匹配调优（批次并发 + 单批超时降级）
-    LLM_BATCH_CONCURRENCY: int = 4  # 批次并发数；1=等价串行（实测 autodl concurrency=4 最优：466s→120s）
+    # 精细匹配调优（批次大小 + 并发 + 单批超时降级）
+    # LLM_BATCH_SIZE：每批送 LLM 的政策条数。越小→单批输出 token 越少→单批越快，
+    #   第一批结果越早冒出（边算边看体感）；2=实测首批 ~30-40s（5 条时 ~80s）。
+    # LLM_BATCH_CONCURRENCY：批次并发数；≥候选/批数 时全并发不排队；1=等价串行。
+    #   autodl 对高并发可能限速（429→自动降级 Mock），实测不行调回 5。
+    LLM_BATCH_SIZE: int = 2
+    LLM_BATCH_CONCURRENCY: int = 6
     LLM_BATCH_TIMEOUT: float = 180.0  # 单批 LLM 调用超时（秒），超时降级 Mock
 
     # ---- Embedding（DashScope text-embedding-v3, 1024 维）----

@@ -261,6 +261,9 @@ function app() {
         this.toast('请至少填写一项画像信息', 'error');
         return;
       }
+      // 清理上一次轮询/SSE（若有），避免重复请求
+      if (this._pollStop) { this._pollStop(); this._pollStop = null; }
+      this._closeStream?.();
       this.loading.match = true;
       this.matchResult = null;
       try {
@@ -268,13 +271,81 @@ function app() {
           method: 'POST',
           body: { user_type: this.form.user_type, profile, top_k: 20 },
         });
-        this.matchResult = res;
-        if (!res.items || !res.items.length) this.toast('未匹配到政策', 'info');
+        // 同步降级（Redis 不可用）：响应里直接带 result
+        if (res.result) {
+          this.matchResult = res.result;
+          if (!res.result.items || !res.result.items.length) this.toast('未匹配到政策', 'info');
+          this.loading.match = false;
+          return;
+        }
+        // 异步任务：SSE 流式接收（边算边看）
+        this._startStream(res.task_id);
       } catch (e) {
         this.toast('匹配失败：' + e.message, 'error');
-      } finally {
         this.loading.match = false;
       }
+    },
+
+    /** SSE 流式接收匹配结果，逐批显示（边算边看） */
+    _startStream(taskId) {
+      this.matchResult = { items: [], suggestions: [], total: 0, used_llm_backend: '', used_embedding_backend: '' };
+      const es = new EventSource('/api/v1/match/stream/' + encodeURIComponent(taskId));
+      this._closeStream = () => es.close();
+      es.onmessage = (ev) => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch (_) { return; }
+        if (msg.type === 'progress') {
+          // 逐批累积预览（未排序，先让用户看到算出来的部分）
+          this.matchResult.items.push(...msg.items);
+          this.matchResult.total = this.matchResult.items.length;
+        } else if (msg.type === 'done') {
+          // 最终排序结果替换预览
+          this.matchResult = msg.result;
+          if (!msg.result || !msg.result.items || !msg.result.items.length) this.toast('未匹配到政策', 'info');
+          this.loading.match = false;
+          es.close();
+        } else if (msg.type === 'error') {
+          this.toast('匹配失败：' + (msg.error || '未知错误'), 'error');
+          this.loading.match = false;
+          es.close();
+        } else if (msg.type === 'close') {
+          es.close();
+        }
+      };
+      es.onerror = () => {
+        // 连接异常（如反向代理超时）：转轮询兜底，只要还在等就继续拿结果
+        es.close();
+        if (this.loading.match && taskId) this._pollMatch(taskId);
+      };
+    },
+
+    /** 轮询匹配任务状态（SSE 失败时的兜底） */
+    _pollMatch(taskId) {
+      let stopped = false;
+      this._pollStop = () => { stopped = true; };
+      const poll = async () => {
+        if (stopped) return;
+        try {
+          const r = await api('/match/task/' + encodeURIComponent(taskId));
+          if (r.status === 'done') {
+            this.matchResult = r.result;
+            if (!r.result || !r.result.items || !r.result.items.length) this.toast('未匹配到政策', 'info');
+            this.loading.match = false;
+            return;
+          }
+          if (r.status === 'failed') {
+            this.toast('匹配失败：' + (r.error || '未知错误'), 'error');
+            this.loading.match = false;
+            return;
+          }
+          // pending / running：2 秒后再查
+          setTimeout(poll, 2000);
+        } catch (e) {
+          this.toast('查询匹配状态失败：' + e.message, 'error');
+          this.loading.match = false;
+        }
+      };
+      setTimeout(poll, 1500);  // 首次 1.5 秒后查（给后台任务起步时间）
     },
 
     // ---- 结果展示辅助 ----

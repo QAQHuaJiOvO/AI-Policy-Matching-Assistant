@@ -1,7 +1,7 @@
 """LLM 精细匹配器
 
 对应文档 7.1 Step3 / 11.3。
-每次发 5 个政策给 LLM，控制 token，失败重试 1 次，降级 MockLLM。
+每次发 LLM_BATCH_SIZE（默认 2）个政策给 LLM，控制 token，失败重试 1 次，降级 MockLLM。
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ PROMPT_DIR = Path(__file__).parent.parent.parent.parent / "configs" / "prompts"
 ENTERPRISE_PROMPT_FILE = PROMPT_DIR / "llm_fine_match_enterprise.txt"
 INDIVIDUAL_PROMPT_FILE = PROMPT_DIR / "llm_fine_match_individual.txt"
 
-# 每批次最多处理的政策数
-BATCH_SIZE = 5
+# 每批次最多处理的政策数（越小单批越快，第一批结果越早出；经 LLM_BATCH_SIZE 配置）
+BATCH_SIZE = settings.LLM_BATCH_SIZE
 
 
 class LLMFineMatcher:
@@ -51,15 +51,19 @@ class LLMFineMatcher:
         profile: dict[str, Any],
         policies: list[dict[str, Any]],
         user_type: str,
+        on_batch: Any = None,
     ) -> list[dict[str, Any]]:
-        """批量精细匹配（并发执行各批次）
+        """批量精细匹配（并发执行各批次，可逐批回调）
 
-        每次 BATCH_SIZE 个政策发给 LLM，控制 token。多批并发，
-        单批超时/失败自动降级 MockLLM；结果按批次顺序拼接（gather 保序），
-        与原串行实现的结果顺序一致。
+        每次 BATCH_SIZE 个政策发给 LLM，控制 token。多批并发（as_completed
+        保留并发收益），单批超时/失败自动降级 MockLLM。
+
+        Args:
+            on_batch: 可选异步回调，每批结果完成后调用 await on_batch(results)，
+                用于 SSE 流式「边算边看」。None 时等价原实现（全部完成后返回）。
 
         Returns:
-            匹配结果列表
+            匹配结果列表（按完成顺序累积；最终排序由 pipeline 负责）
         """
         if not policies:
             return []
@@ -72,12 +76,19 @@ class LLMFineMatcher:
             self._match_batch_with_fallback(profile, batch, user_type)
             for batch in batches
         ]
-        # gather 保序：返回结果顺序与 batches 一致
-        batch_results = await asyncio.gather(*coros)
 
         all_results: list[dict[str, Any]] = []
-        for results in batch_results:
+        # as_completed：所有批次并发跑，按完成顺序逐个处理（保留并发）。
+        # 相比 gather，可在每批完成时即时回调，支撑「边算边看」。
+        for coro in asyncio.as_completed(coros):
+            results = await coro
             all_results.extend(results)
+            if on_batch is not None:
+                try:
+                    await on_batch(results)
+                except Exception:
+                    logger.warning("on_batch 回调异常，已忽略", exc_info=True)
+
         return all_results
 
     async def _match_batch_with_fallback(

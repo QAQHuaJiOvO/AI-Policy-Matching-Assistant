@@ -17,6 +17,7 @@ _PREFIXES = {
     "policy": "pol",
     "match": "match",
     "notification": "notif",
+    "task": "task",
     "vector_ent": "vec_ent",
     "vector_ind": "vec_ind",
     "vector_pol": "vec_pol",
@@ -68,6 +69,11 @@ def gen_match_id() -> str:
 
 def gen_notification_id() -> str:
     return _generate(_PREFIXES["notification"])
+
+
+def gen_task_id() -> str:
+    """生成匹配异步任务 ID（匹配任务异步化用，防客户端断开丢结果）"""
+    return _generate(_PREFIXES["task"])
 
 
 def gen_vector_id(entity_type: str) -> str:
