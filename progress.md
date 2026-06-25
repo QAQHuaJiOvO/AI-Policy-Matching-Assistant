@@ -9,8 +9,9 @@
 
 - ✅ 端到端业务闭环 + 对话 Agent 全链路跑通（真实 LLM `qwen3.6-plus` via autodl.art）
 - ✅ Track A/B/C/D 全部完成；2026-06-24 全量验收通过（37 测试 + 真实栈 PG/Redis/Milvus + 真实 LLM 端到端 + 日志零报错）
-- 入库 **27 条真实政策**；**37 单测全绿**
+- 入库 **27 条真实政策**；**53 单测全绿**
 - 🚀 **2026-06-25 匹配提速**：实时匹配**异步任务化 + SSE 流式**（防客户端断开丢结果 + 边算边看）+ LLM 批次大小/并发可调——宁德时代 12 候选：第 1 批 80→**60s**、总 102→**71s**；摸清 autodl 单请求 ~52s 固定延迟（配置调优地板），再降需 7c/7b 改架构。
+- 🎯 **2026-06-25 7b 预计算离线匹配（整项完成）**：半夜 4AM 全量预算落库 + `GET /match/user/{id}` 查库秒回（<1s，vs 实时 ~70s）+ 实时算完同步落库 + **块4 增量刷新**（画像变更主动后台重算落库，`recalc_user` 复用）；顺带修 `daily_full_match` 缺 db 必崩、`profile_remind` 每小时崩溃两 bug。
 
 ---
 
@@ -22,7 +23,7 @@
 | 02 LLM 拆解 | ✅ | 5 步 pipeline；批次并发 + 超时降级（T10）|
 | 03 用户画像 | ✅ | 完整度权重精确匹配设计 §6.3 + 三类向量化 + 引导 |
 | 04 AI 匹配 | ✅ | 规则∩向量召回 → LLM 精细 → 排序 → 建议；异步任务 + SSE；懒填写原则 |
-| 07 通知 | ⚠️ 仅建表 | 表 + 定时写入已实现；缺读取/标记已读 API |
+| 07 通知 | ⚠️ 仅建表 | 表 + 定时写入已实现（profile_remind 崩溃已修）；缺读取/标记已读 API |
 | 08 LangGraph Agent | ✅ | 4 意图（policy_qa/profile_match/profile_update/general）；缺 policy_compare + progress_query |
 | 前端可视化 | ✅ | `app/static/`（Tailwind+Alpine CDN，零构建）4 视图 |
 | 定时任务 | ✅ | APScheduler 4 任务 + lifespan 集成 |
@@ -41,6 +42,8 @@
 - **7a** LLM 输出瘦身（去 match_level/recommendation，condition 5→2-3 字段）｜**7f** 批次大小+并发 `.env` 可调（默认 2/6）
 - **#8** Embedding 升级真实 `BAAI/bge-m3`（硅基流动，1024 维，免费）
 - 匹配结果卡片重构（蓝色标题 + 分数徽章 + 元数据行 + 仅未满足条件）
+- **7b** 预计算离线匹配（整项，commit 60e8612 + 88584bf）：半夜全量预算落库 + 查库秒回 + 画像变更增量刷新
+- **profile_remind** 修每小时整点崩溃（select 误用 + notification 主键缺失，commit 840d71d）
 
 **⏳ 待办**：
 | # | 优先级 | 待办 |
@@ -49,7 +52,6 @@
 | T12 | P1 | Windows 脚本统一 UTF-8（`sys.stdout.reconfigure`）|
 | T13 | P2 | 企业/个人列表端点（GET 分页）|
 | T14 | P2 | docker 启动文档 + 预检脚本 |
-| 7b | — | 预计算离线匹配（实时 <1s，治本）|
 | 7c | — | 两阶段粗排（候选 12→5-8 再喂 LLM）|
 | 7d/7e | — | 换模型 / 结果缓存 |
 
@@ -65,6 +67,7 @@
 3. **LLM 批处理**：批次大小/并发 `.env` 可调（默认 `LLM_BATCH_SIZE=2` / `LLM_BATCH_CONCURRENCY=6`），单批超时降级 Mock，容错 JSON 解析。
 4. **实时匹配异步任务化**：POST `/match/realtime` 返 `task_id`（防断开丢结果）+ SSE `/match/stream` 逐批推送（边算边看）+ `/match/task` 轮询兜底；Redis 不可用退同步。
 5. **Agent DI**：`AgentDeps` dataclass 按请求注入依赖，无全局可变状态。
+6. **预计算离线匹配**：daily 4AM 全量预算落库 + `GET /match/user/{id}` 查库秒回 + 画像变更增量刷新（`recalc_user`/`trigger_recalc`，进程内 set 去重）；实时匹配仍兜底。
 
 **依赖锁定**：`pymilvus==2.4.9` + `marshmallow<3.13` + `setuptools<75` + `langgraph<0.4` + `langchain-core>=0.3.49,<1.0.0`。
 
@@ -89,7 +92,7 @@ python scripts/run_demo.py                 # 匹配 Demo
 
 # 服务 / 测试
 uvicorn app.main:app --reload --port 8000  # 浏览器开 http://localhost:8000/ 即前端
-python -m pytest tests/ -v                 # 37 个用例
+python -m pytest tests/ -v                 # 53 个用例
 ```
 
 > 注：生产部署不用 `--reload`（仅开发用）。
