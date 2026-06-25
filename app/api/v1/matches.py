@@ -15,11 +15,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
@@ -36,6 +37,9 @@ from app.schemas.match import (
     MatchTaskStatusResponse,
     RealtimeMatchRequest,
 )
+from app.models.match_result import MatchResult
+from app.models.policy import Policy
+from app.models.user import User
 from app.services.matcher.match_pipeline import MatchPipeline
 from app.utils.id_gen import gen_task_id
 
@@ -83,6 +87,20 @@ async def realtime_match(req: RealtimeMatchRequest) -> MatchTaskResponse:
                 top_k=req.top_k,
                 user_id=req.user_id,
             )
+            # 实名匹配结果落库（匿名 req.user_id 为空则跳过）；落库失败不影响返回
+            if req.user_id:
+                try:
+                    await pipeline.persist_results(
+                        db=db,
+                        user_id=req.user_id,
+                        user_type=req.user_type,
+                        entity_id=None,
+                        items=result.get("items", []),
+                    )
+                    await db.commit()
+                except Exception as persist_err:
+                    logger.warning("匹配结果落库失败（不影响本次返回）: %s", persist_err)
+                    await db.rollback()
         return MatchTaskResponse(task_id="", status="done", result=MatchResponse(**result))
 
     task_id = gen_task_id()
@@ -135,6 +153,20 @@ async def _run_match(
                 user_id=user_id,
                 on_batch=on_batch,
             )
+            # 实名匹配结果落库（匿名 user_id 为空则跳过）；落库失败不影响返回
+            if user_id:
+                try:
+                    await pipeline.persist_results(
+                        db=db,
+                        user_id=user_id,
+                        user_type=user_type,
+                        entity_id=None,
+                        items=result.get("items", []),
+                    )
+                    await db.commit()
+                except Exception as persist_err:
+                    logger.warning("匹配结果落库失败（不影响本次返回）: %s", persist_err)
+                    await db.rollback()
         final = {f: result.get(f) for f in _RESULT_FIELDS}
         await cache_json_set(key, {"status": "done", **final}, ttl_seconds=MATCH_TASK_TTL)
         await queue.put({"type": "done", "result": final})
@@ -216,6 +248,147 @@ async def get_match_task(task_id: str) -> MatchTaskStatusResponse:
     if status == "done":
         resp.result = MatchResponse(**{f: data.get(f) for f in _RESULT_FIELDS})
     return resp
+
+
+# 新鲜度判断的容忍窗口（秒）：避免「画像刚保存、紧接着 daily 跑完」的临界抖动
+_FRESHNESS_TOLERANCE_SECONDS = 1
+
+
+async def _load_profile_for_suggestions(db: AsyncSession, user: User) -> dict[str, Any]:
+    """轻量加载 ``_generate_suggestions`` 所需的画像字段（不触发 LLM / 向量）。
+
+    ``_generate_suggestions`` 只检查这些 key 是否为空：
+    企业 → qualifications / revenue_estimate / rd_ratio；
+    个人 → education / employment_status / social_security_years / special_identities。
+    """
+    if user.user_type == "enterprise":
+        from app.models.enterprise import Enterprise
+
+        ent = (
+            await db.execute(
+                select(Enterprise).where(Enterprise.user_id == user.id)
+            )
+        ).scalar_one_or_none()
+        if not ent:
+            return {}
+        return {
+            "qualifications": ent.qualifications,
+            "revenue_estimate": ent.revenue_estimate,
+            "rd_ratio": ent.rd_ratio,
+        }
+
+    from app.models.individual import Individual
+
+    ind = (
+        await db.execute(select(Individual).where(Individual.user_id == user.id))
+    ).scalar_one_or_none()
+    if not ind:
+        return {}
+    return {
+        "education": ind.education,
+        "employment_status": ind.employment_status,
+        "social_security_years": ind.social_security_years,
+        "special_identities": ind.special_identities,
+    }
+
+
+@router.get("/user/{user_id}", response_model=MatchResponse)
+async def get_match_by_user(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """查库优先：返回该用户最新一批预计算匹配结果（秒回）。
+
+    命中且新鲜 → 直接拼 ``MatchResponse`` 返回（``suggestions`` 现场用画像 +
+    items 重新生成）。缺失或过期 → 404，detail.code 引导调用
+    ``POST /match/realtime`` 触发实时重算并落库。本端点不做阻塞式实时重算
+    （避免 ~70s hang）。
+
+    新鲜度判据：结果 ``created_at`` 必须晚于「画像最新更新时间」和「本批涉及
+    政策的最新更新时间」（减容忍窗口）——画像 / 政策变动后老结果失效。
+    """
+    # 1. 查最新一批结果 + JOIN policies 取展示字段（一次查询，避免 N+1）
+    rows = (
+        await db.execute(
+            select(MatchResult, Policy)
+            .join(Policy, MatchResult.policy_id == Policy.policy_id, isouter=True)
+            .where(MatchResult.user_id == user_id)
+            .order_by(MatchResult.match_score.desc().nullslast())
+        )
+    ).all()
+
+    if not rows:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "no_cached_result",
+                "message": "暂无预计算结果，请调用 POST /match/realtime 触发匹配",
+            },
+        )
+
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail=f"用户不存在: {user_id}")
+
+    # 2. 新鲜度判断
+    results = [mr for mr, _ in rows]
+    result_created_at = max(r.created_at for r in results)
+
+    profile_updated_at = user.updated_at or result_created_at
+
+    policy_ids = {r.policy_id for r in results}
+    policies_max_updated = (
+        await db.execute(
+            select(func.max(Policy.updated_at)).where(Policy.policy_id.in_(policy_ids))
+        )
+    ).scalar_one_or_none() or result_created_at
+
+    threshold = max(profile_updated_at, policies_max_updated)
+    fresh = result_created_at >= threshold - timedelta(
+        seconds=_FRESHNESS_TOLERANCE_SECONDS
+    )
+    if not fresh:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "stale_result",
+                "message": "预计算结果已过期（画像或政策有更新），请调用 POST /match/realtime 刷新",
+            },
+        )
+
+    # 3. 新鲜 → 拼 MatchResponse
+    items: list[dict[str, Any]] = []
+    for mr, pol in rows:
+        items.append(
+            {
+                "policy_id": mr.policy_id,
+                "policy_title": pol.title if pol else "",
+                "match_score": mr.match_score or 0,
+                "match_level": mr.match_level or "",
+                "recommendation": mr.recommendation or "",
+                "condition_analysis": mr.condition_analysis or [],
+                "support_summary": mr.support_summary or "",
+                "risk_notes": mr.risk_notes or [],
+                "application_deadline": mr.application_deadline,
+                "days_remaining": mr.days_remaining,
+                "department": (pol.department or "") if pol else "",
+                "region_name": (pol.region_name or "") if pol else "",
+                "publish_year": pol.publish_date.year if pol and pol.publish_date else None,
+                "level": (pol.level or "") if pol else "",
+            }
+        )
+
+    # 4. suggestions 现场生成（复用 static 方法，无需构造完整 pipeline）
+    profile = await _load_profile_for_suggestions(db, user)
+    suggestions = MatchPipeline._generate_suggestions(profile, user.user_type, items)
+
+    return MatchResponse(
+        total=len(items),
+        items=items,
+        suggestions=suggestions,
+        used_llm_backend="",  # 离线结果不标注后端
+        used_embedding_backend="",
+    )
 
 
 @router.get("/{match_id}", response_model=MatchResultResponse)

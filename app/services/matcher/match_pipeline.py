@@ -14,10 +14,10 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.embedding_client import EmbeddingClient, get_embedding_client
@@ -25,6 +25,7 @@ from app.core.llm_client import LLMClient, get_llm_client
 from app.core.vector_store import VectorStore, get_vector_store
 from app.models.enterprise import Enterprise
 from app.models.individual import Individual
+from app.models.match_result import MatchResult
 from app.models.policy import Policy
 from app.models.user import User
 from app.services.matcher import enterprise_rule_filter, individual_rule_filter, ranker
@@ -32,6 +33,7 @@ from app.services.matcher.llm_fine_matcher import LLMFineMatcher
 from app.services.matcher.vector_recall import VectorRecall
 from app.services.profile.profile_vectorizer import ProfileVectorizer
 from app.core.exceptions import NotFoundError
+from app.utils.id_gen import gen_match_id
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +199,77 @@ class MatchPipeline:
             user_id=user_id,
         )
 
+    async def persist_results(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        user_type: str,
+        entity_id: Optional[str],
+        items: list[dict[str, Any]],
+    ) -> int:
+        """把一批匹配结果落库（删旧插新，库只留该 user_id 最新一批）。
+
+        只 ``flush`` 不 ``commit``——事务边界交调用方（``daily_full_match`` 每用户
+        独立提交、``_run_match`` 随会话退出提交）。这样「删除 + 插入」作为一个
+        整体对并发查询可见：PG MVCC 下其他事务读到的是旧批次或新批次，不会读到
+        中间空状态。
+
+        已知代价：删旧插新会丢失旧记录的 ``notified`` / ``notified_at``（已通知
+        状态重置为未通知）。当前无主动匹配推送，无重复通知风险；未来若需保留应
+        改为按 ``(user_id, policy_id)`` upsert（属增量刷新范畴）。
+
+        ``policy_title`` / ``department`` / ``region_name`` / ``publish_year`` /
+        ``level`` 不落库——查询时 JOIN policies 表取，避免冗余列与政策标题变更的
+        一致性问题。
+
+        Args:
+            db: 异步会话（可与 ``match_realtime`` 同会话）。
+            user_id: 用户 ID（匿名匹配不调本方法）。
+            user_type: enterprise / individual。
+            entity_id: enterprise_id / individual_id（可空，仅记录用）。
+            items: ``match_realtime`` 返回的 items 列表。
+
+        Returns:
+            实际写入条数。
+        """
+        # item 中与 MatchResult 列直接对应的 9 个字段
+        direct_fields = (
+            "policy_id",
+            "match_score",
+            "match_level",
+            "recommendation",
+            "condition_analysis",
+            "support_summary",
+            "risk_notes",
+            "application_deadline",
+            "days_remaining",
+        )
+
+        # 1. 删旧（该 user_id 全部；空 items 也删，保证「最新批次」语义）
+        await db.execute(delete(MatchResult).where(MatchResult.user_id == user_id))
+
+        # 2. 插新
+        now = datetime.utcnow()
+        new_rows = []
+        for item in items:
+            row = MatchResult(
+                match_id=gen_match_id(),
+                user_id=user_id,
+                user_type=user_type,
+                entity_id=entity_id,
+                notified=False,
+                notified_at=None,
+                created_at=now,
+                updated_at=now,
+            )
+            for field in direct_fields:
+                setattr(row, field, item.get(field))
+            new_rows.append(row)
+        db.add_all(new_rows)
+
+        await db.flush()
+        return len(new_rows)
+
     # ---- 内部方法 ----
     async def _load_active_policies(
         self, target_audience: Optional[str] = None
@@ -275,13 +348,13 @@ class MatchPipeline:
             "used_embedding_backend": self.embedding.backend_name,
         }
 
+    @staticmethod
     def _generate_suggestions(
-        self,
         profile: dict[str, Any],
         user_type: str,
         results: list[dict[str, Any]],
     ) -> list[str]:
-        """根据匹配结果生成画像完善建议"""
+        """根据匹配结果生成画像完善建议（纯函数，不依赖实例状态）"""
         suggestions = []
 
         if user_type == "enterprise":
