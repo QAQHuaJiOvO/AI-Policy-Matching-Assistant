@@ -217,11 +217,28 @@ def build_agent_graph(deps: AgentDeps):
             embedding_client=deps.embedding,
             vector_store=deps.store,
         )
+        match_ok = False
         try:
             result = await pipeline.match_by_user_id(user_id, top_k=10)
+            match_ok = True
         except Exception as e:
             logger.warning("更新后匹配失败: %s", e)
             result = {"total": 0, "items": [], "suggestions": []}
+
+        # 画像更新且重匹配成功 → 把新一批结果落库（删旧插新），供
+        # GET /match/user/{id} 秒回最新结果。仅 flush，commit 交给 get_db。
+        # 匹配失败时不清空老结果（保留上一批），落库失败不影响本次对话。
+        if updated and match_ok:
+            try:
+                await pipeline.persist_results(
+                    db=deps.db,
+                    user_id=user_id,
+                    user_type=user_type,
+                    entity_id=entity_id,
+                    items=result.get("items", []),
+                )
+            except Exception as e:
+                logger.warning("画像更新后落库失败（不影响对话）: %s", e)
 
         prefix = "已更新您的信息。\n\n" if updated else "信息更新未完全成功。\n\n"
         text = prefix + format_match_results(result, user_type)

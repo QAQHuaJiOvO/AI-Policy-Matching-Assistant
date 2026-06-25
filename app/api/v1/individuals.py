@@ -16,7 +16,7 @@ from app.schemas.individual import (
     IndividualUpdateRequest,
 )
 from app.schemas.match import MatchResponse
-from app.services.matcher.match_pipeline import MatchPipeline
+from app.services.matcher.match_pipeline import MatchPipeline, trigger_recalc
 from app.services.profile.profile_service import ProfileService
 
 router = APIRouter(prefix="/individuals", tags=["个人"])
@@ -80,6 +80,10 @@ async def update_individual(
         )
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=e.message)
+
+    # 显式提交画像变更，再异步触发后台重算落库（不阻塞本次响应）。
+    await db.commit()
+    trigger_recalc(ind.user_id)
     return IndividualResponse.model_validate(ind)
 
 

@@ -10,6 +10,7 @@ InMemory 向量，内存 sqlite）。
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 
 import pytest
@@ -214,3 +215,169 @@ async def test_get_match_by_user_stale_404(seeded):
         from app.main import app
         app.dependency_overrides.clear()
         await ac.aclose()
+
+
+# ============================================================
+# 块4: 增量刷新（recalc_user / trigger_recalc / 触发点落库）
+# ============================================================
+
+async def test_recalc_user_persists_new_results(seeded, monkeypatch):
+    """recalc_user 重算单用户并落库（删旧插新），返回 matched 条数。"""
+    import app.core.database as db_mod
+    from app.services.matcher.match_pipeline import recalc_user
+
+    monkeypatch.setattr(db_mod, "async_session_factory", seeded.sessionmaker)
+
+    uid = seeded.enterprise_user_id
+    r = await recalc_user(uid)
+    assert r["error"] is None
+    assert r["matched"] >= 1
+
+    async with seeded.sessionmaker() as db:
+        rows = (
+            await db.execute(
+                select(MatchResult).where(MatchResult.user_id == uid)
+            )
+        ).scalars().all()
+        assert len(rows) == r["matched"]
+
+
+async def test_recalc_user_unknown_user_returns_error(seeded, monkeypatch):
+    """不存在的 user_id → 返回 error，不抛异常（调用方按 error 统计）。"""
+    import app.core.database as db_mod
+    from app.services.matcher.match_pipeline import recalc_user
+
+    monkeypatch.setattr(db_mod, "async_session_factory", seeded.sessionmaker)
+
+    r = await recalc_user("usr_does_not_exist")
+    assert r["error"] == "user_not_found"
+    assert r["matched"] == 0
+
+
+async def test_trigger_recalc_dedupes_inflight(seeded, monkeypatch):
+    """该用户已在 _RECALCING_USERS → trigger_recalc 跳过，不起任务。"""
+    from app.services.matcher import match_pipeline as mp
+
+    uid = seeded.enterprise_user_id
+    calls: list[str] = []
+
+    async def fake_recalc(uid_):
+        calls.append(uid_)
+        return {"user_id": uid_, "matched": 0, "error": None}
+
+    monkeypatch.setattr(mp, "recalc_user", fake_recalc)
+    monkeypatch.setattr(mp, "_RECALCING_USERS", {uid})  # 模拟该用户正在重算
+
+    mp.trigger_recalc(uid)  # 应直接 return，不调 fake_recalc
+    await asyncio.sleep(0)
+    assert calls == []
+
+
+async def test_trigger_recalc_runs_and_persists(seeded, monkeypatch):
+    """trigger_recalc 正常路径：起后台任务重算落库，完成后从 _RECALCING_USERS 移除。"""
+    import app.core.database as db_mod
+    from app.services.matcher import match_pipeline as mp
+
+    monkeypatch.setattr(db_mod, "async_session_factory", seeded.sessionmaker)
+    monkeypatch.setattr(mp, "_RECALCING_USERS", set())
+
+    uid = seeded.enterprise_user_id
+    mp.trigger_recalc(uid)
+    assert uid in mp._RECALCING_USERS  # 已标记在跑
+
+    # poll 等后台任务完成（recalc_user 跑完会从集合移除）
+    for _ in range(300):
+        await asyncio.sleep(0.01)
+        if uid not in mp._RECALCING_USERS:
+            break
+    assert uid not in mp._RECALCING_USERS
+
+    async with seeded.sessionmaker() as db:
+        rows = (
+            await db.execute(
+                select(MatchResult).where(MatchResult.user_id == uid)
+            )
+        ).scalars().all()
+        assert len(rows) >= 1
+
+
+async def test_api_update_enterprise_triggers_recalc(seeded, monkeypatch):
+    """PUT /enterprises/{id} 改画像 → 显式 commit + 后台重算落库 → match_results 更新。"""
+    import app.core.database as db_mod
+    from app.services.matcher import match_pipeline as mp
+    from app.api.deps import get_db
+    from app.main import app
+    from httpx import ASGITransport, AsyncClient
+
+    monkeypatch.setattr(db_mod, "async_session_factory", seeded.sessionmaker)
+    monkeypatch.setattr(mp, "_RECALCING_USERS", set())
+
+    async def _override():
+        async with seeded.sessionmaker() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = _override
+    ac = AsyncClient(transport=ASGITransport(app=app), base_url="http://t")
+    try:
+        r = await ac.put(
+            f"/api/v1/enterprises/{seeded.enterprise_id}",
+            json={"revenue_estimate": "5000万-1亿"},
+        )
+        assert r.status_code == 200
+
+        uid = seeded.enterprise_user_id
+        # poll 等后台重算完成
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if uid not in mp._RECALCING_USERS:
+                break
+        assert uid not in mp._RECALCING_USERS
+
+        async with seeded.sessionmaker() as db:
+            rows = (
+                await db.execute(
+                    select(MatchResult).where(MatchResult.user_id == uid)
+                )
+            ).scalars().all()
+            assert len(rows) >= 1  # 改画像后落库了新结果
+    finally:
+        app.dependency_overrides.clear()
+        await ac.aclose()
+
+
+async def test_agent_profile_update_persists(seeded, agent_deps_factory, monkeypatch):
+    """Agent 对话更新画像 → profile_update 节点落库新匹配结果。"""
+    from app.agent import graph as graph_mod
+    from app.agent.graph import run_agent
+
+    # 锁定 intent=profile_update + 让 extract_profile 返回非空字段，
+    # 确保走到 update_individual + match_by_user_id + persist_results。
+    async def fake_classify(text, llm):
+        return ("profile_update", 1.0)
+
+    async def fake_extract(text, user_type, llm):
+        return {"marital_status": "已婚"}
+
+    monkeypatch.setattr(graph_mod, "classify_intent", fake_classify)
+    monkeypatch.setattr(graph_mod, "extract_profile", fake_extract)
+
+    async with seeded.sessionmaker() as session:
+        deps = agent_deps_factory(session)
+        await run_agent(
+            deps,
+            user_id=seeded.individual_user_id,
+            user_type="individual",
+            session_id="test-sess",
+            message="我刚结婚了",
+        )
+        await session.commit()  # 模拟 get_db 提交（profile_update 仅 flush）
+
+    async with seeded.sessionmaker() as db:
+        rows = (
+            await db.execute(
+                select(MatchResult).where(
+                    MatchResult.user_id == seeded.individual_user_id
+                )
+            )
+        ).scalars().all()
+        assert len(rows) >= 1

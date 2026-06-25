@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime
 from typing import Any, Optional
@@ -397,3 +398,89 @@ def _calc_days_remaining(deadline: Optional[date]) -> Optional[int]:
     today = date.today()
     delta = (deadline - today).days
     return max(0, delta) if delta >= 0 else 0
+
+
+# 进程内「重算中」用户集合，用于 trigger_recalc 去重（单 worker 有效；
+# 多 worker 横向扩展需换 Redis SET NX）。与 matches.py 的 ``_running_tasks``
+# 进程内任务表同款约定。
+_RECALCING_USERS: set[str] = set()
+
+
+async def recalc_user(user_id: str) -> dict[str, Any]:
+    """后台重算单用户并落库（删旧插新，库只留该用户最新一批）。
+
+    开独立 session + 独立事务，异常自捕获不外抛——既供 ``daily_full_match``
+    （批量遍历）也供画像变更触发（单发，``trigger_recalc``）复用，保证「该用户
+    最新一批匹配结果」始终与当前画像一致。
+
+    Args:
+        user_id: 用户 ID。
+
+    Returns:
+        ``{user_id, matched, error}``——``matched`` 为落库条数，``error`` 为
+        ``None`` 或错误描述（出错时不抛，由调用方按 ``error`` 统计/记录）。
+    """
+    # 函数内 import：保持测试可 monkeypatch async_session_factory（与 daily 同款）
+    from app.core.database import async_session_factory
+    from app.models.user import User
+
+    try:
+        async with async_session_factory() as db:
+            user = await db.get(User, user_id)
+            if user is None:
+                return {"user_id": user_id, "matched": 0, "error": "user_not_found"}
+
+            pipeline = MatchPipeline(db=db)
+            result = await pipeline.match_by_user_id(user_id=user_id)
+
+            # 取 entity_id（enterprise_id / individual_id），仅记录用
+            entity_id: Optional[str] = None
+            if user.user_type == "enterprise":
+                ent = await pipeline._get_enterprise(user_id)
+                entity_id = ent.enterprise_id if ent else None
+            elif user.user_type == "individual":
+                ind = await pipeline._get_individual(user_id)
+                entity_id = ind.individual_id if ind else None
+
+            written = await pipeline.persist_results(
+                db=db,
+                user_id=user_id,
+                user_type=user.user_type,
+                entity_id=entity_id,
+                items=result.get("items", []),
+            )
+            await db.commit()
+
+        logger.info("重算单用户完成 %s: %d 条已落库", user_id, written)
+        return {"user_id": user_id, "matched": written, "error": None}
+    except Exception as e:
+        # async with 退出时已自动 rollback，该用户保留上一批结果
+        logger.exception("重算单用户失败 %s", user_id)
+        return {
+            "user_id": user_id,
+            "matched": 0,
+            "error": f"{type(e).__name__}: {e}",
+        }
+
+
+def trigger_recalc(user_id: str) -> None:
+    """触发单用户后台重算（画像变更后调用，不阻塞调用方）。
+
+    去重：若该用户已有重算在跑（``_RECALCING_USERS``），本次跳过——短时间连续
+    改画像（如 Agent 对话多次更新）不会叠加重算，靠下一次变更或 daily 4AM 兜底
+    补齐最终一致性。任务用 ``asyncio.create_task`` 起在独立 event loop，不绑定
+    调用方请求生命周期（请求结束/断开不影响，与 matches.py ``_run_match`` 同款）。
+    """
+    if user_id in _RECALCING_USERS:
+        logger.info("用户 %s 重算已在进行，跳过本次触发", user_id)
+        return
+
+    _RECALCING_USERS.add(user_id)
+
+    async def _wrapper() -> None:
+        try:
+            await recalc_user(user_id)
+        finally:
+            _RECALCING_USERS.discard(user_id)
+
+    asyncio.create_task(_wrapper(), name=f"recalc:{user_id}")
