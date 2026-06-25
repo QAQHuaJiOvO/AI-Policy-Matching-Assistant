@@ -17,9 +17,12 @@ REMIND_INTERVAL_HOURS = 24
 
 async def send_profile_reminders() -> dict:
     """发送画像完善提醒"""
+    from sqlalchemy import select
+
     from app.core.database import async_session_factory
     from app.models.notification import Notification
     from app.models.user import User
+    from app.utils.id_gen import gen_notification_id
 
     reminded = 0
     errors = []
@@ -28,7 +31,7 @@ async def send_profile_reminders() -> dict:
         # 查询需要提醒的用户
         threshold = datetime.utcnow() - timedelta(hours=REMIND_INTERVAL_HOURS)
         stmt = (
-            User.__table__.select()
+            select(User)
             .where(
                 User.profile_completeness < 100,
                 (User.profile_remind_at.is_(None)) | (User.profile_remind_at < threshold),
@@ -49,6 +52,7 @@ async def send_profile_reminders() -> dict:
                 prompt = f"您的画像完整度为 {total_score}/100，建议补充缺失信息以提高政策匹配精准度。"
 
                 notification = Notification(
+                    notification_id=gen_notification_id(),
                     user_id=user.id,
                     type="profile_remind",
                     title="画像完善提醒",
