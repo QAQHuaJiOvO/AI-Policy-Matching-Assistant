@@ -54,3 +54,7 @@ desktop.ini
 
 # 参考素材图片（不进代码库）
 images/
+
+# 本地文档（不进代码库）
+local-*.md
+private-*.md
