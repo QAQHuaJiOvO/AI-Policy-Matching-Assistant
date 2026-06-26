@@ -530,6 +530,10 @@
             </div>
           </template>
           <p x-show="!policyModal.data.parse_result" class="text-sm text-slate-400">该政策尚未完成 LLM 拆解。</p>
+          <button @click="askEligibility(policyModal.data)"
+            class="mt-4 w-full px-4 py-2.5 rounded-xl bg-gov-600 text-white text-sm font-medium hover:bg-gov-700 transition">
+            🤔 问我符不符合这条政策
+          </button>
         </div>
       </template>
     </div>

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Optional, TypedDict
 
 from langgraph.graph.message import add_messages
 
@@ -31,3 +31,6 @@ class AgentState(TypedDict):
     # 最终输出
     answer: str
     followup_questions: list[str]
+    # 资格判定（policy_eligibility 路径填充）
+    target_policy_id: Optional[str]      # 前端传入的目标政策ID
+    eligibility_result: dict[str, Any]   # 资格判定结构化结果

@@ -151,7 +151,7 @@ function app() {
     stats: { policyTotal: 0, enterprisePolicies: 0, individualPolicies: 0 },
 
     // ---- 对话 ----
-    chat: { userId: '', userName: '', userType: '', sessionId: '', input: '', messages: [] },
+    chat: { userId: '', userName: '', userType: '', sessionId: '', input: '', messages: [], pendingPolicyId: '' },
 
     // ---- 政策详情弹窗 ----
     policyModal: { open: false, data: null },
@@ -421,6 +421,20 @@ function app() {
       }
     },
 
+    askEligibility(policy) {
+      // 从政策详情跳到智能助手，做单政策资格判定
+      if (!policy || !policy.policy_id) return;
+      if (!this.chat.userId.trim()) {
+        this.toast('请先在「智能助手」输入用户ID并载入用户', 'error');
+        return;
+      }
+      this.policyModal.open = false;
+      this.tab = 'chat';
+      this.chat.pendingPolicyId = policy.policy_id;
+      const text = `我符合申请「${policy.title}」吗？`;
+      this.$nextTick(() => this.sendChat(text));
+    },
+
     levelBadgeClass(level) {
       const l = level || '';
       if (l.includes('国家')) return 'bg-red-100 text-red-600';
@@ -459,6 +473,10 @@ function app() {
       try {
         const body = { user_id: this.chat.userId.trim(), message: text };
         if (this.chat.sessionId) body.session_id = this.chat.sessionId;
+        if (this.chat.pendingPolicyId) {
+          body.policy_id = this.chat.pendingPolicyId;
+          this.chat.pendingPolicyId = '';  // 用完即清，不污染后续手打消息
+        }
         const res = await api('/chat', { method: 'POST', body });
         this.chat.sessionId = res.session_id;
         this.chat.messages.push({

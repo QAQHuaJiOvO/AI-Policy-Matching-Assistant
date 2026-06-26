@@ -16,6 +16,9 @@ class ChatRequest(BaseModel):
         None, description="会话ID，留空则自动生成（用于多轮记忆）"
     )
     top_k: int = Field(10, description="匹配返回数量上限")
+    policy_id: Optional[str] = Field(
+        None, description="前端选中的目标政策ID（单政策资格判定用）"
+    )
 
 
 class ChatMessageItem(BaseModel):
@@ -37,6 +40,9 @@ class ChatResponse(BaseModel):
     profile_updated: bool = False
     extracted_info: dict[str, Any] = Field(default_factory=dict)
     followup_questions: List[str] = Field(default_factory=list)
+    eligibility_result: dict[str, Any] = Field(
+        default_factory=dict, description="单政策资格判定结构化结果"
+    )
     used_llm_backend: str = ""
 
 

@@ -95,6 +95,7 @@ async def chat(
             session_id=session_id,
             message=req.message,
             prior_messages=prior,
+            target_policy_id=req.policy_id,
         )
     except Exception as e:
         logger.exception("Agent 执行失败")
@@ -119,6 +120,7 @@ async def chat(
         profile_updated=result.get("profile_updated", False),
         extracted_info=result.get("extracted_info", {}),
         followup_questions=result.get("followup_questions", []),
+        eligibility_result=result.get("eligibility_result", {}),
         used_llm_backend=deps.llm.backend_name,
     )
 

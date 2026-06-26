@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -20,8 +21,11 @@ from app.agent.state import AgentState
 from app.agent.tools import (
     classify_intent,
     extract_profile,
+    format_eligibility_report,
     format_match_results,
+    generate_eligibility_suggestions,
     generate_followups,
+    resolve_policy,
     retrieve_policies,
     resolve_entity,
 )
@@ -131,6 +135,10 @@ def build_agent_graph(deps: AgentDeps):
 
     # ---- 节点闭包 ----
     async def intent_router(state: AgentState) -> dict:
+        # 前端显式选中政策 → 必为单政策资格判定，短路 LLM 分类（更可靠、省一次调用）
+        if state.get("target_policy_id"):
+            logger.info("意图识别: policy_eligibility (前端已选中政策，短路)")
+            return {"intent": "policy_eligibility", "intent_confidence": 1.0}
         text = _last_human_text(state)
         intent, conf = await classify_intent(text, deps.llm)
         logger.info("意图识别: %s (conf=%.2f)", intent, conf)
@@ -249,6 +257,99 @@ def build_agent_graph(deps: AgentDeps):
             "messages": [AIMessage(content=text)],
         }
 
+    async def policy_eligibility(state: AgentState) -> dict:
+        """单政策资格判定：定位政策 → 取画像 → 单条精细匹配 → 渲染对比报告"""
+        text = _last_human_text(state)
+
+        # 1. 三路定位目标政策（前端ID > 问题抓名 > 对话历史）
+        policy, source = await resolve_policy(
+            deps.db,
+            text,
+            state.get("messages") or [],
+            deps.embedding,
+            deps.store,
+            target_policy_id=state.get("target_policy_id"),
+        )
+        if policy is None:
+            answer = (
+                "您指的是哪条政策呢？请告诉我政策名称，"
+                "或在「政策库」打开该政策后点「问我符不符合」。"
+            )
+            return {
+                "answer": answer,
+                "messages": [AIMessage(content=answer)],
+                "eligibility_result": {"resolved": False, "source": "not_found"},
+            }
+
+        # 2. 取画像
+        user_id = state["user_id"]
+        user_type = state["user_type"]
+        _, entity, _ = await resolve_entity(deps.db, user_id)
+        if entity is None:
+            answer = (
+                "您还没有画像档案，无法做资格判定。"
+                "请先告诉我您的基本情况（地域/学历/就业等），建立画像后再问。"
+            )
+            return {"answer": answer, "messages": [AIMessage(content=answer)]}
+
+        # 3. 画像转 dict（复用 MatchPipeline 私有方法）
+        pipeline = MatchPipeline(
+            db=deps.db,
+            llm_client=deps.llm,
+            embedding_client=deps.embedding,
+            vector_store=deps.store,
+        )
+        profile = (
+            pipeline._enterprise_to_dict(entity)
+            if user_type == "enterprise"
+            else pipeline._individual_to_dict(entity)
+        )
+
+        # 4. 单条精细匹配（直接调 fine_matcher，绕开召回流水线，确保目标政策被判定）
+        policies_data = [
+            {
+                "policy_id": policy.policy_id,
+                "title": policy.title,
+                "parse_result": policy.parse_result,
+                "expiry_date": policy.expiry_date,
+                "department": policy.department,
+            }
+        ]
+        items = await pipeline.fine_matcher.match_batch(profile, policies_data, user_type)
+        item = items[0] if items else {}
+        # 补元数据（仿 match_pipeline）
+        item.setdefault("policy_id", policy.policy_id)
+        item["policy_title"] = policy.title
+        item["application_deadline"] = policy.expiry_date
+        item["department"] = policy.department or ""
+        days_remaining = None
+        if policy.expiry_date:
+            delta = (policy.expiry_date - date.today()).days
+            days_remaining = max(0, delta) if delta >= 0 else 0
+        item["days_remaining"] = days_remaining
+
+        # 5. 改进建议（mock 下返回空，真实 LLM 调一次）
+        suggestions = await generate_eligibility_suggestions(
+            deps.llm, item, profile, user_type, policy.title
+        )
+
+        # 6. 渲染报告（含信息不足追问）
+        answer = format_eligibility_report(item, policy.title, user_type, suggestions, source)
+
+        return {
+            "answer": answer,
+            "messages": [AIMessage(content=answer)],
+            "matched_policies": [item],
+            "eligibility_result": {
+                "resolved": True,
+                "source": source,
+                "policy_id": policy.policy_id,
+                "policy_title": policy.title,
+                "match_score": item.get("match_score", 0),
+                "condition_analysis": item.get("condition_analysis", []),
+            },
+        }
+
     async def response(state: AgentState) -> dict:
         followups = generate_followups(
             state.get("intent", "general"),
@@ -269,6 +370,8 @@ def build_agent_graph(deps: AgentDeps):
             return "policy_qa"
         if intent == "profile_match":
             return "profile_match"
+        if intent == "policy_eligibility":
+            return "policy_eligibility"
         if intent == "profile_update":
             return "profile_extractor"
         return "response"
@@ -279,6 +382,7 @@ def build_agent_graph(deps: AgentDeps):
     graph.add_node("profile_extractor", profile_extractor)
     graph.add_node("policy_qa", policy_qa)
     graph.add_node("profile_match", profile_match)
+    graph.add_node("policy_eligibility", policy_eligibility)
     graph.add_node("profile_update", profile_update)
     graph.add_node("response", response)
 
@@ -289,6 +393,7 @@ def build_agent_graph(deps: AgentDeps):
         {
             "policy_qa": "policy_qa",
             "profile_match": "profile_match",
+            "policy_eligibility": "policy_eligibility",
             "profile_extractor": "profile_extractor",
             "response": "response",
         },
@@ -296,6 +401,7 @@ def build_agent_graph(deps: AgentDeps):
     graph.add_edge("profile_extractor", "profile_update")
     graph.add_edge("policy_qa", "response")
     graph.add_edge("profile_match", "response")
+    graph.add_edge("policy_eligibility", "response")
     graph.add_edge("profile_update", "response")
     graph.add_edge("response", END)
 
@@ -308,6 +414,7 @@ def _initial_state(
     session_id: str,
     message: str,
     prior_messages: Optional[list] = None,
+    target_policy_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """构造图初始状态"""
     msgs: list = list(prior_messages or [])
@@ -324,6 +431,8 @@ def _initial_state(
         "profile_updated": False,
         "answer": "",
         "followup_questions": [],
+        "target_policy_id": target_policy_id,
+        "eligibility_result": {},
     }
 
 
@@ -334,9 +443,12 @@ async def run_agent(
     session_id: str,
     message: str,
     prior_messages: Optional[list] = None,
+    target_policy_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """构建图并执行一次对话，返回最终 state"""
     graph = build_agent_graph(deps)
-    state = _initial_state(user_id, user_type, session_id, message, prior_messages)
+    state = _initial_state(
+        user_id, user_type, session_id, message, prior_messages, target_policy_id
+    )
     result = await graph.ainvoke(state)
     return result

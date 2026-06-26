@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any, Optional
@@ -33,7 +34,7 @@ from app.services.profile.profile_vectorizer import (
 logger = logging.getLogger(__name__)
 
 # 意图白名单
-INTENTS = ("policy_qa", "profile_match", "profile_update", "general")
+INTENTS = ("policy_qa", "profile_match", "profile_update", "policy_eligibility", "general")
 
 # 信息提取允许的字段（用于过滤 LLM 输出，防止脏字段写入 ORM）
 INDIVIDUAL_FIELDS = {
@@ -70,15 +71,21 @@ _GENERAL_PATTERNS = (
 )
 _UPDATE_PATTERNS = (
     "搬到", "搬了", "搬迁", "结婚", "离婚", "生子", "生孩子", "有孩子了",
-    "毕业了", "毕业", "研究生毕业", "博士毕业", "硕士毕业", "入职", "离职",
-    "辞职", "换工作", "涨薪", "加薪", "降薪", "考上", "退休", "创业",
-    "营收", "上市", "获得", "认定",
+    "毕业了", "研究生毕业", "博士毕业", "硕士毕业", "刚毕业", "已毕业",
+    "入职", "离职", "辞职", "换工作", "涨薪", "加薪", "降薪",
+    "考上", "退休", "创业", "营收", "上市", "获得", "认定为",
 )
+# 开放式推荐（未指代某条具体政策，要一批）
 _MATCH_PATTERNS = (
-    "我能申请", "我可以申请", "能申请什么", "能申请哪些", "能申请吗", "能申请",
-    "我符合", "符合哪些", "符合什么", "符合条件吗", "适合我", "适合哪些",
+    "我能申请", "我可以申请", "能申请什么", "能申请哪些",
+    "符合哪些", "符合什么", "适合我", "适合哪些",
     "能享受", "能拿什么", "能拿哪些", "帮我匹配", "帮我看看", "帮我找",
     "给我推荐政策", "推荐政策",
+)
+# 单政策资格问句（用精确词组，避免误伤"符合哪些/符合什么"等开放式表达）
+_ELIGIBILITY_PATTERNS = (
+    "能申请吗", "可以申请吗", "我符合", "符合吗", "符合条件吗",
+    "够资格", "够不够", "够条件", "能申领吗", "我能拿吗", "有资格",
 )
 _QA_PATTERNS = (
     "怎么申请", "如何申请", "申请流程", "申报流程", "申报", "补贴多少", "多少钱",
@@ -86,9 +93,24 @@ _QA_PATTERNS = (
     "截止", "什么时候", "要求是什么", "资质要求", "办理", "范围", "哪些要求",
 )
 
+# 指代某条具体政策的信号词（规则层粗判，精确识别交给 LLM）
+_POLICY_REF_HINTS = (
+    "这条政策", "那条政策", "此政策", "该政策",
+    "编号", "号文", "办法", "细则", "通知", "意见",
+)
+
+
+def _looks_like_policy_reference(text: str) -> bool:
+    """启发式判断消息是否指代某条具体政策（纯函数，不查库）"""
+    return any(h in text for h in _POLICY_REF_HINTS)
+
 
 def rule_classify_intent(text: str) -> tuple[str, float]:
-    """规则兜底意图分类（确定性）"""
+    """规则兜底意图分类（确定性）
+
+    判定顺序：general → update → eligibility(资格问句+政策指代) →
+    match(开放式推荐) → eligibility(仅资格问句,低置信) → qa → 问句兜底。
+    """
     t = (text or "").strip()
     if not t:
         return "general", 0.5
@@ -98,8 +120,20 @@ def rule_classify_intent(text: str) -> tuple[str, float]:
         return "general", 0.85
     if any(p in t for p in _UPDATE_PATTERNS):
         return "profile_update", 0.7
+
+    # 资格问句 + 政策指代信号 → 单政策资格判定（高置信）
+    has_elig = any(p in t for p in _ELIGIBILITY_PATTERNS)
+    has_ref = _looks_like_policy_reference(t)
+    if has_elig and has_ref:
+        return "policy_eligibility", 0.75
+
     if any(p in t for p in _MATCH_PATTERNS):
         return "profile_match", 0.75
+
+    # 仅有资格问句、无明确指代：低置信 eligibility，交给下游定位/LLM 补全
+    if has_elig:
+        return "policy_eligibility", 0.55
+
     if any(p in t for p in _QA_PATTERNS):
         return "policy_qa", 0.7
     # 看起来像问句
@@ -365,6 +399,62 @@ async def _keyword_retrieve(
     return (positive or scored)[:top_k]
 
 
+def _policy_mentioned(pol: Policy, text: str) -> bool:
+    """政策标题或任一 tag 是否作为子串出现在 text 里（避免检索兜底假命中）"""
+    if not text:
+        return False
+    title = pol.title or ""
+    if title and title in text:
+        return True
+    return any((t or "") and t in text for t in (pol.tags or []))
+
+
+async def resolve_policy(
+    db: AsyncSession,
+    user_text: str,
+    prior_messages: list,
+    embedding: EmbeddingClient,
+    store: VectorStore,
+    target_policy_id: Optional[str] = None,
+) -> tuple[Optional[Policy], str]:
+    """资格判定：三路定位目标政策。
+
+    优先级：前端传入 policy_id > 从用户文本抓名 > 从对话历史回退。
+    返回 (policy 或 None, source)，source ∈
+    {"explicit_id", "text_extract", "history", "not_found"}。
+    """
+    # 路1：前端显式传入
+    if target_policy_id:
+        pol = await db.get(Policy, target_policy_id)
+        if pol is not None and pol.status == "active":
+            return pol, "explicit_id"
+        logger.info("resolve_policy: policy_id=%s 无效或非 active，回退", target_policy_id)
+
+    # 路2：从用户当前消息抓名（要求标题/tag 子串出现在文本里，避免兜底假命中）
+    if user_text and user_text.strip():
+        hits = await retrieve_policies(db, user_text, embedding, store, top_k=3)
+        for cand in hits:
+            if _policy_mentioned(cand, user_text):
+                return cand, "text_extract"
+
+    # 路3：扫对话历史最近几条 AI 回复，检索 + 子串校验
+    ai_texts: list[str] = []
+    for msg in reversed(prior_messages or []):
+        if getattr(msg, "type", None) == "ai":
+            content = str(getattr(msg, "content", "") or "").strip()
+            if content:
+                ai_texts.append(content)
+        if len(ai_texts) >= 4:
+            break
+    for content in ai_texts:
+        hits = await retrieve_policies(db, content, embedding, store, top_k=1)
+        for cand in hits:
+            if _policy_mentioned(cand, content):
+                return cand, "history"
+
+    return None, "not_found"
+
+
 def build_qa_context(policies: list[Policy]) -> str:
     """构造 RAG 上下文文本"""
     if not policies:
@@ -422,6 +512,146 @@ def format_match_results(match_response: dict[str, Any], user_type: str) -> str:
 
 
 # ============================================================
+# 资格判定报告 + 改进建议（policy_eligibility 节点用）
+# ============================================================
+def format_eligibility_report(
+    item: dict[str, Any],
+    policy_title: str,
+    user_type: str,
+    suggestions: Optional[dict[str, str]] = None,
+    source: str = "explicit_id",
+) -> str:
+    """把单条精细匹配结果格式化为资格判定对话文案。
+
+    消费 condition_analysis，渲染「政策要求 vs 我的情况 + ✅/❌/⚠️」，
+    附综合结论、改进建议、信息不足追问。修复原 format_match_results
+    丢弃 condition_analysis 的问题。
+    """
+    suggestions = suggestions or {}
+    conditions = item.get("condition_analysis") or []
+    score = item.get("match_score", 0)
+    level = item.get("match_level", "")
+    rec = item.get("recommendation", "")
+    support = item.get("support_summary", "")
+    subject = "贵公司" if user_type == "enterprise" else "您"
+
+    lines = [f"针对【{policy_title}】的资格判定：\n"]
+
+    # 误判兜底：非显式 policy_id 定位时，提示用户可纠错
+    if source in ("text_extract", "history"):
+        lines.append("（为您判定最相关的政策，如非此政策请直接说出政策名）\n")
+
+    lines.append("📋 政策条件逐条核对：")
+    missing_info: list[str] = []
+    failed: list[str] = []
+    if not conditions:
+        lines.append("  （暂未解析出明确条件，建议补充画像后重新评估）")
+    else:
+        for c in conditions:
+            name = c.get("condition", "") or "未命名条件"
+            req = c.get("policy_requirement", "") or ""
+            status = c.get("entity_status", "") or ""
+            met = c.get("met", False)
+            exp = c.get("explanation", "") or ""
+            is_missing = ("信息不足" in exp) or ("未填写" in exp)
+            if met:
+                mark, tail = "✅", "满足"
+            elif is_missing:
+                mark, tail = "⚠️", f"信息不足{('（' + exp + '）') if exp else ''}"
+                missing_info.append(name)
+            else:
+                mark, tail = "❌", f"暂不满足{('（' + exp + '）') if exp else ''}"
+                failed.append(name)
+            req_part = f"{name}：{req}" if req else name
+            status_part = f" — {subject}「{status}」" if status else ""
+            lines.append(f"  {mark} {req_part}{status_part}，{tail}")
+
+    if level or rec:
+        lines.append(f"\n💡 综合结论：{level}（{score} 分 · {rec}）")
+    else:
+        lines.append(f"\n💡 综合结论：匹配度 {score} 分")
+    if support:
+        lines.append(f"   扶持内容：{support}")
+
+    advices = [(n, suggestions[n]) for n in failed if n in suggestions]
+    if advices:
+        lines.append("改进建议：")
+        for n, advice in advices:
+            lines.append(f"  · {n}：{advice}")
+
+    if missing_info:
+        names = "、".join(f"「{n}」" for n in missing_info)
+        lines.append(f"\n{subject}能补充一下{names}吗？这样我能给{subject}更准确的结论。")
+
+    return "\n".join(lines)
+
+
+async def generate_eligibility_suggestions(
+    llm: LLMClient,
+    item: dict[str, Any],
+    profile: dict[str, Any],
+    user_type: str,
+    policy_title: str,
+) -> dict[str, str]:
+    """对 met=false 的条件调一次 LLM 给具体改进建议。
+
+    mock 后端直接返回空 dict（保证测试确定性、零延迟）。
+    返回 {condition: advice}。
+    """
+    failed = [
+        c for c in (item.get("condition_analysis") or []) if not c.get("met", False)
+    ]
+    if not failed:
+        return {}
+    if llm.backend_name == "mock":
+        return {}
+
+    from app.agent.prompts import ELIGIBILITY_SUGGESTION_PROMPT
+
+    profile_summary = ", ".join(
+        f"{k}={v}"
+        for k, v in profile.items()
+        if v not in (None, "", []) and k not in ("id_card_hash", "vector_id", "summary_text")
+    )[:300]
+    conditions_json = json.dumps(
+        [
+            {
+                "condition": c.get("condition"),
+                "policy_requirement": c.get("policy_requirement"),
+                "entity_status": c.get("entity_status"),
+                "explanation": c.get("explanation"),
+            }
+            for c in failed
+        ],
+        ensure_ascii=False,
+    )
+
+    try:
+        prompt = ELIGIBILITY_SUGGESTION_PROMPT.format(
+            policy_title=policy_title,
+            user_type=user_type,
+            profile_summary=profile_summary,
+            conditions_json=conditions_json,
+        )
+        res = await llm.chat_completion_json(
+            messages=[
+                {"role": "system", "content": "你是政策顾问。"},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.3,
+            max_tokens=512,
+        )
+        out: dict[str, str] = {}
+        for s in res.get("suggestions") or []:
+            if isinstance(s, dict) and s.get("condition") and s.get("advice"):
+                out[str(s["condition"])] = str(s["advice"])
+        return out
+    except Exception as e:
+        logger.warning("改进建议 LLM 调用失败，跳过: %s", e)
+        return {}
+
+
+# ============================================================
 # 建议追问（规则）
 # ============================================================
 def generate_followups(
@@ -441,6 +671,10 @@ def generate_followups(
         followups.append("这些政策我符合条件吗？")
         followups.append("申报需要准备哪些材料？")
         followups.append("我能申请什么政策？")
+    elif intent == "policy_eligibility":
+        followups.append("这条政策的申报流程是什么？")
+        followups.append("申报需要准备哪些材料？")
+        followups.append("我能申请什么其它政策？")
     else:  # general
         followups.append("我能申请什么政策？")
         followups.append("高新技术企业有什么补贴？")

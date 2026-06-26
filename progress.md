@@ -1,6 +1,6 @@
 # AI+政策助手 - 进度报告
 
-> 最后更新：2026-06-25 · 设计基线 `design_policy_assistant.md` v2.1 · 问题登记 `可优化项.md`
+> 最后更新：2026-06-26 · 设计基线 `design_policy_assistant.md` v2.1 · 问题登记 `可优化项.md`
 > 定位：福建省政府**政策匹配助手**——采集 → LLM 拆解 → 画像 → 规则∩向量召回 → LLM 精细匹配 → 可解释结果 + 对话 Agent。
 
 ---
@@ -9,7 +9,8 @@
 
 - ✅ 端到端业务闭环 + 对话 Agent 全链路跑通（真实 LLM `qwen3.6-plus` via autodl.art）
 - ✅ Track A/B/C/D 全部完成；2026-06-24 全量验收通过（37 测试 + 真实栈 PG/Redis/Milvus + 真实 LLM 端到端 + 日志零报错）
-- 入库 **27 条真实政策**；**53 单测全绿**
+- 入库 **27 条真实政策**；**64 单测全绿**
+- 🤖 **2026-06-26 对话 Agent 意图重构**：新增 `policy_eligibility`（单政策资格判定）意图——"我符合这条政策吗"不再误判为推荐一批，而是**列条件 → 逐条对比 → 结论 + 改进建议 + 缺信息追问**；前端传 policy_id 短路 LLM 分类（更准 + 省一次调用）；三路定位政策（前端ID > 问题抓名 > 对话历史）。64 单测全绿 + 真实 LLM 端到端（宁德时代判高企，5 条件全 ✅，98 分）。
 - 🚀 **2026-06-25 匹配提速**：实时匹配**异步任务化 + SSE 流式**（防客户端断开丢结果 + 边算边看）+ LLM 批次大小/并发可调——宁德时代 12 候选：第 1 批 80→**60s**、总 102→**71s**；摸清 autodl 单请求 ~52s 固定延迟（配置调优地板），再降需 7c/7b 改架构。
 - 🎯 **2026-06-25 7b 预计算离线匹配（整项完成）**：半夜 4AM 全量预算落库 + `GET /match/user/{id}` 查库秒回（<1s，vs 实时 ~70s）+ 实时算完同步落库 + **块4 增量刷新**（画像变更主动后台重算落库，`recalc_user` 复用）；顺带修 `daily_full_match` 缺 db 必崩、`profile_remind` 每小时崩溃两 bug。
 
@@ -24,7 +25,7 @@
 | 03 用户画像 | ✅ | 完整度权重精确匹配设计 §6.3 + 三类向量化 + 引导 |
 | 04 AI 匹配 | ✅ | 规则∩向量召回 → LLM 精细 → 排序 → 建议；异步任务 + SSE；懒填写原则 |
 | 07 通知 | ⚠️ 仅建表 | 表 + 定时写入已实现（profile_remind 崩溃已修）；缺读取/标记已读 API |
-| 08 LangGraph Agent | ✅ | 4 意图（policy_qa/profile_match/profile_update/general）；缺 policy_compare + progress_query |
+| 08 LangGraph Agent | ✅ | 5 意图（policy_qa/profile_match/policy_eligibility/profile_update/general）；前端 policy_id 短路 + 三路定位；缺 policy_compare + progress_query |
 | 前端可视化 | ✅ | `app/static/`（Tailwind+Alpine CDN，零构建）4 视图 |
 | 定时任务 | ✅ | APScheduler 4 任务 + lifespan 集成 |
 | PG FTS | ✅ | tsvector + GIN(trgm+tsvector_ops) + trigger + L3 去重 |
@@ -44,6 +45,7 @@
 - 匹配结果卡片重构（蓝色标题 + 分数徽章 + 元数据行 + 仅未满足条件）
 - **7b** 预计算离线匹配（整项，commit 60e8612 + 88584bf）：半夜全量预算落库 + 查库秒回 + 画像变更增量刷新
 - **profile_remind** 修每小时整点崩溃（select 误用 + notification 主键缺失，commit 840d71d）
+- **Agent 意图重构**：新增 `policy_eligibility` 单政策资格判定意图（条件逐条对比 + 结论 + 改进建议 + 追问）；前端 policy_id 短路 LLM 分类；三路定位政策；64 单测绿
 
 **⏳ 待办**：
 | # | 优先级 | 待办 |

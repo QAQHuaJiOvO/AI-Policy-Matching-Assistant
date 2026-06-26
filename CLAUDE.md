@@ -43,7 +43,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working in this
 
 ### LangGraph Agent（`app/agent/`）
 
-6 节点对话图：`intent_router → {policy_qa | profile_match | profile_extractor → profile_update} → response → END`。
+7 节点对话图：`intent_router → {policy_qa | profile_match | policy_eligibility | profile_extractor → profile_update} → response → END`。
+
+5 个意图：
+- `policy_qa`：政策咨询（问内容/流程/条件本身）
+- `profile_match`：开放式匹配（推荐一批，未指代某条具体政策）
+- `policy_eligibility`：单政策资格判定——针对某条具体政策「列条件 → 逐条对比 → 结论 + 改进建议 + 信息不足追问」。前端传 `policy_id` 时意图短路（跳过 LLM 分类，更可靠且省一次调用）；三路定位政策（前端ID > 问题抓名 > 对话历史）；复用 `LLMFineMatcher` 单条精细匹配的 `condition_analysis`
+- `profile_update`：更新画像
+- `general`：闲聊兜底
 
 通过 `AgentDeps` dataclass 按请求注入依赖（闭包绑定，无全局可变状态）。LLM 失败时降级为规则兜底。
 
