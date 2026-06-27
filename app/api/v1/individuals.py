@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
@@ -10,8 +13,10 @@ from app.core.exceptions import NotFoundError
 from app.core.embedding_client import get_embedding_client
 from app.core.enterprise_data_service import get_enterprise_data_service
 from app.core.vector_store import get_vector_store
+from app.models.individual import Individual
 from app.schemas.individual import (
     IndividualCreateRequest,
+    IndividualListResponse,
     IndividualResponse,
     IndividualUpdateRequest,
 )
@@ -20,6 +25,40 @@ from app.services.matcher.match_pipeline import MatchPipeline, trigger_recalc
 from app.services.profile.profile_service import ProfileService
 
 router = APIRouter(prefix="/individuals", tags=["个人"])
+
+
+@router.get("", response_model=IndividualListResponse)
+async def list_individuals(
+    page: int = Query(1, ge=1, description="页码，从 1 开始"),
+    page_size: int = Query(20, ge=1, le=100, description="每页条数，1-100"),
+    keyword: Optional[str] = Query(None, description="姓名关键词（模糊匹配）"),
+    db: AsyncSession = Depends(get_db),
+):
+    """个人列表（分页 + 姓名筛选，按创建时间倒序）
+
+    Individual.name 可空：传 keyword 时 name 为 NULL 的行会被自动排除
+    （SQL NULL LIKE 结果非 true），即期望行为，无需额外判空。
+    """
+    stmt = select(Individual)
+    if keyword:
+        stmt = stmt.where(Individual.name.contains(keyword))
+
+    count_stmt = select(func.count()).select_from(stmt.subquery())
+    total = (await db.execute(count_stmt)).scalar() or 0
+
+    stmt = (
+        stmt.order_by(Individual.created_at.desc(), Individual.individual_id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+
+    return IndividualListResponse(
+        total=total,
+        page=page,
+        page_size=page_size,
+        items=[IndividualResponse.model_validate(i) for i in rows],
+    )
 
 
 @router.post("", response_model=IndividualResponse)

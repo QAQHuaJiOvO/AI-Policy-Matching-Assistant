@@ -77,3 +77,12 @@ class EnterpriseCreateResponse(BaseModel):
     auto_synced: dict = Field(default_factory=dict, description="已同步的工商数据")
     profile_completeness: int = Field(0, description="当前画像完整度")
     suggestions: List[str] = Field(default_factory=list, description="下一步建议")
+
+
+class EnterpriseListResponse(BaseModel):
+    """企业列表分页响应"""
+
+    total: int
+    page: int = 1
+    page_size: int = 20
+    items: List[EnterpriseResponse] = Field(default_factory=list)

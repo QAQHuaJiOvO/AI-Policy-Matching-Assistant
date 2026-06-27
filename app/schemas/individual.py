@@ -102,3 +102,12 @@ class IndividualResponse(BaseModel):
     summary_text: Optional[str] = None
 
     model_config = {"from_attributes": True}
+
+
+class IndividualListResponse(BaseModel):
+    """个人列表分页响应"""
+
+    total: int
+    page: int = 1
+    page_size: int = 20
+    items: List[IndividualResponse] = Field(default_factory=list)
