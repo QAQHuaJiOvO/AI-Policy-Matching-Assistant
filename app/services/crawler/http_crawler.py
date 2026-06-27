@@ -27,7 +27,10 @@ from app.services.crawler.base import (
 from app.services.crawler.parser import (
     clean_html,
     extract_main_content,
+    is_valid_policy_title,
     parse_date,
+    recover_title_from_link,
+    recover_title_from_meta,
 )
 
 logger = logging.getLogger(__name__)
@@ -106,6 +109,12 @@ class HttpxBSCrawler(PolicyCrawlerBackend):
                 href = link_node.get("href") or ""
                 title_node = node.select_one(title_sel) or link_node
                 title = title_node.get_text(strip=True)
+                # 标题无效（列表项首 <a> 可能是日期 / 翻页链接）时，
+                # 退取 <a title> 属性挽回；仍无效交落库闸处理。
+                if not is_valid_policy_title(title):
+                    recovered = recover_title_from_link(link_node)
+                    if recovered:
+                        title = recovered
                 if not title or not href:
                     continue
                 # 相对 href（如 ./202606/t...htm）以列表页目录为基准，
@@ -170,6 +179,13 @@ class HttpxBSCrawler(PolicyCrawlerBackend):
                     title = title_node.get_text(strip=True) or title
             except Exception:
                 pass
+
+        # 标题仍无效（如科技部 / 住建部未配 detail_title，列表标题又不可信），
+        # 用详情页 og:title / <title> 元信息兜底挽回；仍无效交落库闸。
+        if not is_valid_policy_title(title):
+            recovered = recover_title_from_meta(soup)
+            if recovered:
+                title = recovered
 
         doc_number = None
         doc_sel = selectors.get("detail_doc_number")

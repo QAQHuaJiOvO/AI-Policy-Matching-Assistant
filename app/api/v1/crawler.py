@@ -62,6 +62,7 @@ async def run_crawler(
             total_fetched=r.total_fetched,
             new_written=r.new_written,
             skipped_duplicate=r.skipped_duplicate,
+            skipped_invalid=r.skipped_invalid,
             failed=r.failed,
             items=[
                 CrawlResultItem(

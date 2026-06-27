@@ -42,6 +42,7 @@ class CrawlRunResponse(BaseModel):
     total_fetched: int = 0
     new_written: int = 0
     skipped_duplicate: int = 0
+    skipped_invalid: int = 0
     failed: int = 0
     items: List[CrawlResultItem] = Field(default_factory=list)
 

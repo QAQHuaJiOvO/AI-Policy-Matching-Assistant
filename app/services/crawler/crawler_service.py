@@ -28,6 +28,7 @@ from app.models.policy import Policy
 from app.services.crawler.base import PolicyCrawlerBackend, PolicySource
 from app.services.crawler.dedup import DedupService
 from app.services.crawler.factory import get_crawler_backend
+from app.services.crawler.parser import is_valid_policy_title
 from app.services.crawler.source_loader import load_sources
 from app.utils.id_gen import gen_policy_id
 
@@ -75,6 +76,7 @@ class CrawlRunResult:
         self.total_fetched = 0
         self.new_written = 0
         self.skipped_duplicate = 0
+        self.skipped_invalid = 0
         self.failed = 0
         self.items: list[CrawlResultItem] = []
 
@@ -84,6 +86,7 @@ class CrawlRunResult:
             "total_fetched": self.total_fetched,
             "new_written": self.new_written,
             "skipped_duplicate": self.skipped_duplicate,
+            "skipped_invalid": self.skipped_invalid,
             "failed": self.failed,
             "items": [it.to_dict() for it in self.items],
         }
@@ -188,9 +191,31 @@ class CrawlerService:
                     )
                     continue
 
+                # 标题闸：detail.title 非空但无效时回退 item.title；都无效则丢弃。
+                # （用 is_valid_policy_title 判定而非 `or`，挡住「非空但坏」的 h1 标题。）
+                final_title = (
+                    detail.title if is_valid_policy_title(detail.title) else item.title
+                )
+                if not is_valid_policy_title(final_title):
+                    result.skipped_invalid += 1
+                    logger.warning(
+                        "源 %s 标题无效，丢弃: %r", source.name, final_title
+                    )
+                    result.items.append(
+                        CrawlResultItem(
+                            title=final_title,
+                            source_url=detail.url or item.url,
+                            doc_number=detail.doc_number or item.doc_number,
+                            publish_date=detail.publish_date or item.publish_date,
+                            status="skipped",
+                            message="invalid title",
+                        )
+                    )
+                    continue
+
                 policy = Policy(
                     policy_id=gen_policy_id(),
-                    title=detail.title or item.title,
+                    title=final_title,
                     doc_number=detail.doc_number or item.doc_number,
                     department=detail.department or item.department,
                     publish_date=detail.publish_date or item.publish_date,
@@ -236,11 +261,12 @@ class CrawlerService:
                 )
 
         logger.info(
-            "源 %s 完成: total=%d new=%d dup=%d fail=%d",
+            "源 %s 完成: total=%d new=%d dup=%d inv=%d fail=%d",
             source.name,
             result.total_fetched,
             result.new_written,
             result.skipped_duplicate,
+            result.skipped_invalid,
             result.failed,
         )
         return result
