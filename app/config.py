@@ -82,6 +82,15 @@ class Settings(BaseSettings):
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
 
+    # ---- 鉴权（JWT）----
+    # JWT_SECRET：HS256 签名密钥。默认值仅供本地开发，生产必须在 .env 覆盖为长随机串
+    # （启动时若仍为默认值仅打印 warning，不阻塞启动，照 Redis 探活「失败不阻塞」语义）。
+    JWT_SECRET: str = "CHANGE_ME_IN_PRODUCTION_PLEASE_USE_A_LONG_RANDOM_STRING"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # access token 有效期（分钟），短期
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7  # refresh token 有效期（天），长期，存 Redis
+    PASSWORD_MIN_LENGTH: int = 8
+
     # ---- 日志 ----
     LOG_LEVEL: str = "INFO"
 
@@ -112,6 +121,11 @@ class Settings(BaseSettings):
     @property
     def use_redis_cache(self) -> bool:
         return self.CACHE_BACKEND == "redis"
+
+    @property
+    def jwt_secret_insecure(self) -> bool:
+        """JWT_SECRET 是否仍为默认不安全值（供启动告警，不阻塞）"""
+        return self.JWT_SECRET.startswith("CHANGE_ME")
 
 
 @lru_cache(maxsize=1)

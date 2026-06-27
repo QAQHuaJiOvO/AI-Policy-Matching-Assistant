@@ -9,13 +9,29 @@
 
 const API = '/api/v1';
 
-/** 统一 fetch 封装：自动 JSON、错误信息提取 */
+let _refreshing = null; // 并发刷新去重锁（多个 401 只刷新一次）
+
+/** 统一 fetch 封装：自动 JSON、自动带 access token、401 自动 refresh 重试一次 */
 async function api(path, opts = {}) {
-  const res = await fetch(API + path, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    method: opts.method || 'GET',
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  const doFetch = async (authToken) => {
+    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+    return fetch(API + path, {
+      headers,
+      method: opts.method || 'GET',
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  };
+
+  const access = localStorage.getItem('access_token');
+  let res = await doFetch(access);
+
+  // 401：非鉴权端点且本地有 token → 尝试 refresh 一次后重试（避免 /auth/* 死循环）
+  if (res.status === 401 && access && !path.startsWith('/auth/')) {
+    const newAccess = await tryRefresh();
+    if (newAccess) res = await doFetch(newAccess);
+  }
+
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -25,6 +41,40 @@ async function api(path, opts = {}) {
     throw new Error(`${res.status} ${detail}`);
   }
   return res.json();
+}
+
+/** 用 refresh token 换新 access；并发请求只刷新一次。失败清登录态并通知 UI。 */
+async function tryRefresh() {
+  if (_refreshing) return _refreshing;
+  const refresh = localStorage.getItem('refresh_token');
+  if (!refresh) { clearAuth(); return null; }
+  _refreshing = (async () => {
+    try {
+      const r = await fetch(API + '/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refresh }),
+      });
+      if (!r.ok) { clearAuth(); return null; }
+      const j = await r.json();
+      localStorage.setItem('access_token', j.access_token);
+      localStorage.setItem('refresh_token', j.refresh_token);
+      return j.access_token;
+    } catch (_) {
+      clearAuth();
+      return null;
+    } finally {
+      _refreshing = null;
+    }
+  })();
+  return _refreshing;
+}
+
+/** 清除本地登录态并广播事件（Alpine 监听后同步登录显示） */
+function clearAuth() {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  window.dispatchEvent(new Event('auth-change'));
 }
 
 // ============ 下拉选项常量（与后端规则过滤器/向量摘要字段对齐） ============
@@ -159,18 +209,31 @@ function app() {
     // ---- Toast ----
     toasts: [],
 
+    // ---- 鉴权 ----
+    auth: { loggedIn: false, userId: '', name: '', userType: '' },
+    authModal: { open: false, mode: 'login', account: '', password: '', name: '', userType: 'individual', loading: false },
+    anonHint: { shown: false },
+
     // ============================================================
     // 生命周期
     // ============================================================
     async init() {
       await this.loadBackends();
       this.loadOverview();
+      // 恢复登录态 + 监听 token 变更（api 刷新失败时同步）
+      window.addEventListener('auth-change', () => this.syncAuth());
+      await this.syncAuth();
     },
 
     switchTab(key) {
       this.tab = key;
       if (key === 'policies' && !this.policies.items.length) this.loadPolicies();
       if (key === 'overview') this.loadOverview();
+      // 匿名引导：首次进匹配/对话 tab 提示「登录后更精准」（每会话一次）
+      if ((key === 'match' || key === 'chat') && !this.auth.loggedIn && !sessionStorage.getItem('anon_hint_shown')) {
+        sessionStorage.setItem('anon_hint_shown', '1');
+        this.anonHint.shown = true;
+      }
     },
 
     // ============================================================
@@ -267,13 +330,13 @@ function app() {
       this.loading.match = true;
       this.matchResult = null;
       try {
-        const res = await api('/match/realtime', {
-          method: 'POST',
-          body: { user_type: this.form.user_type, profile, top_k: 20 },
-        });
+        const body = { user_type: this.form.user_type, profile, top_k: 20 };
+        if (this.auth.loggedIn) body.user_id = this.auth.userId;  // 登录后匹配结果落库
+        const res = await api('/match/realtime', { method: 'POST', body });
         // 同步降级（Redis 不可用）：响应里直接带 result
         if (res.result) {
           this.matchResult = res.result;
+          this._cacheAnonMatch();
           if (!res.result.items || !res.result.items.length) this.toast('未匹配到政策', 'info');
           this.loading.match = false;
           return;
@@ -301,6 +364,7 @@ function app() {
         } else if (msg.type === 'done') {
           // 最终排序结果替换预览
           this.matchResult = msg.result;
+          this._cacheAnonMatch();
           if (!msg.result || !msg.result.items || !msg.result.items.length) this.toast('未匹配到政策', 'info');
           this.loading.match = false;
           es.close();
@@ -329,6 +393,7 @@ function app() {
           const r = await api('/match/task/' + encodeURIComponent(taskId));
           if (r.status === 'done') {
             this.matchResult = r.result;
+            this._cacheAnonMatch();
             if (!r.result || !r.result.items || !r.result.items.length) this.toast('未匹配到政策', 'info');
             this.loading.match = false;
             return;
@@ -422,12 +487,8 @@ function app() {
     },
 
     askEligibility(policy) {
-      // 从政策详情跳到智能助手，做单政策资格判定
+      // 从政策详情跳到智能助手，做单政策资格判定（匿名也可问，无画像时 Agent 会提示登录）
       if (!policy || !policy.policy_id) return;
-      if (!this.chat.userId.trim()) {
-        this.toast('请先在「智能助手」输入用户ID并载入用户', 'error');
-        return;
-      }
       this.policyModal.open = false;
       this.tab = 'chat';
       this.chat.pendingPolicyId = policy.policy_id;
@@ -465,14 +526,22 @@ function app() {
     async sendChat(presetText) {
       const text = (presetText !== undefined ? presetText : this.chat.input).trim();
       if (!text) return;
-      if (!this.chat.userId.trim()) { this.toast('请先输入用户ID', 'error'); return; }
       this.chat.input = '';
       this.chat.messages.push({ role: 'user', content: text });
       this.loading.chat = true;
       this.$nextTick(() => this.scrollChat());
       try {
-        const body = { user_id: this.chat.userId.trim(), message: text };
-        if (this.chat.sessionId) body.session_id = this.chat.sessionId;
+        const body = { message: text };
+        if (this.auth.loggedIn) {
+          // 登录态：带 user_id 落库 + 读历史存储
+          body.user_id = this.auth.userId;
+          body.user_type = this.auth.userType || 'individual';
+          if (this.chat.sessionId) body.session_id = this.chat.sessionId;
+        } else {
+          // 匿名：不落库，前端历史维持多轮上下文
+          body.user_type = this.form.user_type === 'enterprise' ? 'enterprise' : 'individual';
+          body.history = this._anonChatHistory();
+        }
         if (this.chat.pendingPolicyId) {
           body.policy_id = this.chat.pendingPolicyId;
           this.chat.pendingPolicyId = '';  // 用完即清，不污染后续手打消息
@@ -486,6 +555,7 @@ function app() {
           followups: res.followup_questions || [],
           policies: res.matched_policies || [],
         });
+        if (!this.auth.loggedIn) this._cacheAnonChat();
       } catch (e) {
         this.chat.messages.push({ role: 'assistant', content: '⚠ 对话失败：' + e.message });
       } finally {
@@ -508,6 +578,119 @@ function app() {
     scrollChat() {
       const box = this.$refs.chatBox;
       if (box) box.scrollTop = box.scrollHeight;
+    },
+
+    // ============================================================
+    // 鉴权（登录/注册/登出 + 匿名成果迁移）
+    // ============================================================
+    async syncAuth() {
+      const access = localStorage.getItem('access_token');
+      if (!access) {
+        this.auth = { loggedIn: false, userId: '', name: '', userType: '' };
+        return;
+      }
+      try {
+        const u = await api('/auth/me');
+        this.auth = { loggedIn: true, userId: u.id, name: u.name || '(未命名)', userType: u.user_type || '' };
+      } catch (_) {
+        this.auth = { loggedIn: false, userId: '', name: '', userType: '' };
+      }
+    },
+
+    openAuthModal(mode) {
+      this.authModal = { open: true, mode, account: '', password: '', name: '', userType: 'individual', loading: false };
+    },
+    closeAuthModal() { this.authModal.open = false; },
+
+    async submitAuth() {
+      const m = this.authModal;
+      if (!m.account || !m.password) { this.toast('请填写账号和密码', 'error'); return; }
+      m.loading = true;
+      try {
+        const body = { account: m.account, password: m.password };
+        if (m.mode === 'register') {
+          body.user_type = m.userType;
+          if (m.name) body.name = m.name;
+        }
+        const res = await api('/auth/' + m.mode, { method: 'POST', body });
+        localStorage.setItem('access_token', res.access_token);
+        localStorage.setItem('refresh_token', res.refresh_token);
+        this.auth = { loggedIn: true, userId: res.user.id, name: res.user.name || '(未命名)', userType: res.user.user_type || '' };
+        m.open = false;
+        this.toast((m.mode === 'login' ? '登录' : '注册') + '成功', 'success');
+        // 登录/注册后把匿名期间的匹配结果 + 对话迁移归档
+        await this.importAnonymous();
+      } catch (e) {
+        this.toast('操作失败：' + e.message, 'error');
+      } finally {
+        m.loading = false;
+      }
+    },
+
+    async doLogout() {
+      const refresh = localStorage.getItem('refresh_token');
+      try {
+        await api('/auth/logout', { method: 'POST', body: refresh ? { refresh_token: refresh } : {} });
+      } catch (_) { /* 登出失败也清本地 */ }
+      clearAuth();
+      this.auth = { loggedIn: false, userId: '', name: '', userType: '' };
+      this.chat.userId = ''; this.chat.userName = ''; this.chat.sessionId = '';
+      this.toast('已登出', 'success');
+    },
+
+    /** 登录后把 sessionStorage 的匿名匹配结果 + 对话迁移归档到当前用户 */
+    async importAnonymous() {
+      const matchRaw = sessionStorage.getItem('anon_match');
+      const chatRaw = sessionStorage.getItem('anon_chat');
+      if (!matchRaw && !chatRaw) return;
+      const body = {};
+      if (matchRaw) {
+        try {
+          const m = JSON.parse(matchRaw);
+          if (m && Array.isArray(m.items) && m.items.length) {
+            body.match = { user_type: m.user_type || this.form.user_type, items: m.items };
+          }
+        } catch (_) { /* ignore */ }
+      }
+      if (chatRaw) {
+        try {
+          const msgs = JSON.parse(chatRaw);
+          if (Array.isArray(msgs) && msgs.length) body.messages = msgs;
+        } catch (_) { /* ignore */ }
+      }
+      if (!body.match && !body.messages) return;
+      try {
+        const r = await api('/auth/import-anonymous', { method: 'POST', body });
+        sessionStorage.removeItem('anon_match');
+        sessionStorage.removeItem('anon_chat');
+        this.toast(`已归档匿名成果：${r.imported_match_results} 条匹配、${r.imported_messages} 条对话`, 'success');
+      } catch (e) {
+        console.warn('import anonymous failed', e);  // 迁移失败不阻断登录
+      }
+    },
+
+    // ---- 匿名缓存（sessionStorage，登录后迁移、关闭即丢）----
+    _cacheAnonMatch() {
+      if (this.auth.loggedIn || !this.matchResult) return;
+      try {
+        sessionStorage.setItem('anon_match', JSON.stringify({
+          user_type: this.form.user_type,
+          items: this.matchResult.items || [],
+        }));
+      } catch (_) { /* ignore */ }
+    },
+
+    _anonChatHistory() {
+      // 本轮 user 消息已 push，取其之前最近 8 条作为上下文传后端
+      return this.chat.messages.slice(-9, -1).map(m => ({ role: m.role, content: m.content }));
+    },
+
+    _cacheAnonChat() {
+      if (this.auth.loggedIn) return;
+      try {
+        const msgs = this.chat.messages.slice(-20).map(m => ({ role: m.role, content: m.content }));
+        sessionStorage.setItem('anon_chat', JSON.stringify(msgs));
+      } catch (_) { /* ignore */ }
     },
 
     // ============================================================

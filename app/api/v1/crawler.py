@@ -12,7 +12,8 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_current_user, get_db
+from app.models.user import User
 from app.schemas.crawler import (
     CrawlResultItem,
     CrawlRunRequest,
@@ -46,6 +47,7 @@ async def list_sources():
 @router.post("/run", response_model=List[CrawlRunResponse])
 async def run_crawler(
     body: Optional[CrawlRunRequest] = None,
+    _current_user: User = Depends(get_current_user),  # 管理操作，需登录
     db: AsyncSession = Depends(get_db),
 ):
     """触发采集。body 可指定 source_name 和 max_per_source。"""

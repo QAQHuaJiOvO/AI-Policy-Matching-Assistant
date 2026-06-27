@@ -58,40 +58,66 @@ async def _load_user(db: AsyncSession, user_id: str) -> User:
     return user
 
 
+def _to_langchain_messages(msgs: list[dict]) -> list:
+    """[{role,content}] → [HumanMessage/AIMessage]（role 取 user/assistant）"""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    out = []
+    for m in msgs:
+        role = m.get("role")
+        content = m.get("content", "")
+        if role == "user":
+            out.append(HumanMessage(content=content))
+        elif role == "assistant":
+            out.append(AIMessage(content=content))
+    return out
+
+
 @router.post("", response_model=ChatResponse)
 async def chat(
     req: ChatRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """对话入口：LangGraph Agent 处理"""
-    user = await _load_user(db, req.user_id)
+    """对话入口：LangGraph Agent 处理
+
+    user_id 留空 = 匿名：不读写历史存储（多轮上下文由前端 history 传入），
+    匹配/资格类意图在无画像时由 Agent 降级提示登录。
+    """
+    is_anon = not req.user_id
+    if is_anon:
+        user_type = req.user_type or "individual"
+    else:
+        user = await _load_user(db, req.user_id)
+        user_type = user.user_type
 
     session_id = req.session_id or f"sess_{uuid4().hex[:16]}"
-    history = get_chat_history_store()
+    history_store = get_chat_history_store()
 
-    # 读历史（多轮记忆）
-    prior = []
-    try:
-        prior_msgs = await history.get_messages(session_id)
-        # 只取最近 8 条作为上下文，控制 token
-        for m in prior_msgs[-8:]:
-            role = m.get("role")
-            content = m.get("content", "")
-            if role == "user":
-                from langchain_core.messages import HumanMessage
-                prior.append(HumanMessage(content=content))
-            elif role == "assistant":
-                from langchain_core.messages import AIMessage
-                prior.append(AIMessage(content=content))
-    except Exception as e:
-        logger.warning("读取对话历史失败，继续无记忆: %s", e)
+    # 多轮上下文：登录态读历史存储；匿名用前端传入 history
+    prior: list = []
+    if is_anon:
+        prior = _to_langchain_messages(
+            [m.model_dump() for m in (req.history or [])]
+        )
+    else:
+        try:
+            prior_msgs = await history_store.get_messages(session_id)
+            # 只取最近 8 条作为上下文，控制 token
+            prior = _to_langchain_messages(
+                [
+                    {"role": m.get("role"), "content": m.get("content", "")}
+                    for m in prior_msgs[-8:]
+                ]
+            )
+        except Exception as e:
+            logger.warning("读取对话历史失败，继续无记忆: %s", e)
 
     deps = _build_deps(db)
     try:
         result = await run_agent(
             deps=deps,
-            user_id=req.user_id,
-            user_type=user.user_type,
+            user_id=req.user_id or "",  # 匿名传空：Agent 的画像类节点遇空 user_id 自动降级
+            user_type=user_type,
             session_id=session_id,
             message=req.message,
             prior_messages=prior,
@@ -103,17 +129,18 @@ async def chat(
 
     answer = result.get("answer", "") or "（无回复）"
 
-    # 持久化本轮 user + assistant 消息
-    try:
-        await history.add_message(session_id, "user", req.message)
-        await history.add_message(session_id, "assistant", answer)
-    except Exception as e:
-        logger.warning("写入对话历史失败: %s", e)
+    # 持久化本轮：仅登录态写存储（匿名不写，由前端 sessionStorage 自行缓存）
+    if not is_anon:
+        try:
+            await history_store.add_message(session_id, "user", req.message)
+            await history_store.add_message(session_id, "assistant", answer)
+        except Exception as e:
+            logger.warning("写入对话历史失败: %s", e)
 
     return ChatResponse(
         session_id=session_id,
         user_id=req.user_id,
-        user_type=user.user_type,
+        user_type=user_type,
         intent=result.get("intent", ""),
         answer=answer,
         matched_policies=result.get("matched_policies", []),

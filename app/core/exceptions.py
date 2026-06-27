@@ -54,3 +54,31 @@ class NotFoundError(AppError):
         )
         self.resource = resource
         self.identifier = identifier
+
+
+class AuthError(AppError):
+    """鉴权相关错误基类"""
+
+    def __init__(self, message: str, code: str = "AUTH_ERROR"):
+        super().__init__(message, code=code)
+
+
+class InvalidCredentialsError(AuthError):
+    """账号或密码错误（统一消息，防止账号枚举）"""
+
+    def __init__(self, message: str = "账号或密码错误"):
+        super().__init__(message, code="INVALID_CREDENTIALS")
+
+
+class TokenError(AuthError):
+    """令牌无效或已过期"""
+
+    def __init__(self, message: str = "令牌无效或已过期"):
+        super().__init__(message, code="TOKEN_ERROR")
+
+
+class UserExistsError(AuthError):
+    """账号已注册"""
+
+    def __init__(self, message: str = "该账号已注册"):
+        super().__init__(message, code="USER_EXISTS")

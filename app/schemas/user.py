@@ -23,6 +23,7 @@ class UserResponse(BaseModel):
     id: str
     name: Optional[str] = None
     phone: Optional[str] = None
+    email: Optional[str] = None
     region_code: Optional[str] = None
     user_type: str
     profile_completeness: int = 0

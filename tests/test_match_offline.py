@@ -319,9 +319,26 @@ async def test_api_update_enterprise_triggers_recalc(seeded, monkeypatch):
     app.dependency_overrides[get_db] = _override
     ac = AsyncClient(transport=ASGITransport(app=app), base_url="http://t")
     try:
+        # 写接口已加登录保护：给 seeded 企业用户设登录凭证，登录拿 token
+        from app.core.security import hash_password
+        from app.models.user import User
+
+        async with seeded.sessionmaker() as s:
+            u = await s.get(User, seeded.enterprise_user_id)
+            u.phone = "13900000001"
+            u.password_hash = hash_password("Pass1234")
+            await s.commit()
+        login_r = await ac.post(
+            "/api/v1/auth/login",
+            json={"account": "13900000001", "password": "Pass1234"},
+        )
+        assert login_r.status_code == 200
+        token = login_r.json()["access_token"]
+
         r = await ac.put(
             f"/api/v1/enterprises/{seeded.enterprise_id}",
             json={"revenue_estimate": "5000万-1亿"},
+            headers={"Authorization": f"Bearer {token}"},
         )
         assert r.status_code == 200
 

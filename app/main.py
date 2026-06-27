@@ -56,6 +56,12 @@ async def lifespan(app: FastAPI):
     await get_redis()
     logger.info("Redis 可用: %s", is_redis_available())
 
+    # 3.1 鉴权密钥安全告警（仍用默认值时 warning，不阻塞启动）
+    if settings.jwt_secret_insecure:
+        logger.warning(
+            "JWT_SECRET 仍为默认不安全值，请在 .env 设置长随机串后再用于生产！"
+        )
+
     # 4. 启动定时调度器（APScheduler）
     from app.scheduler import init_scheduler
 

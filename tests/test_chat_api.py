@@ -40,17 +40,18 @@ async def test_chat_unknown_user_404(app_with_overridden_db):
     assert r.status_code == 404
 
 
-async def test_chat_general(app_with_overridden_db):
+async def test_chat_anonymous_allowed(app_with_overridden_db):
+    """user_id 留空 = 匿名对话，合法（不再 422），能返回回复"""
     app = app_with_overridden_db
     async with httpx.AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         r = await client.post(
             "/api/v1/chat",
-            json={"user_id": None, "message": "你好"},  # placeholder
+            json={"user_id": None, "message": "你好"},
         )
-    # user_id None 应被 schema 拒绝（422）
-    assert r.status_code == 422
+    assert r.status_code == 200, r.text
+    assert r.json()["user_id"] is None  # 匿名
 
 
 async def test_chat_match_and_history(app_with_overridden_db, seeded):

@@ -8,12 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_current_user, get_db
 from app.core.exceptions import EnterpriseNotFoundError, NotFoundError
 from app.core.embedding_client import get_embedding_client
 from app.core.enterprise_data_service import get_enterprise_data_service
 from app.core.vector_store import get_vector_store
 from app.models.enterprise import Enterprise
+from app.models.user import User
 from app.schemas.enterprise import (
     EnterpriseCreateRequest,
     EnterpriseCreateResponse,
@@ -63,9 +64,13 @@ async def list_enterprises(
 @router.post("", response_model=EnterpriseCreateResponse)
 async def create_enterprise(
     req: EnterpriseCreateRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """添加企业（自动同步工商数据）"""
+    """添加企业（自动同步工商数据）
+
+    需登录；忽略请求体 user_id，企业归属当前登录用户。
+    """
     service = ProfileService(
         db=db,
         data_service=get_enterprise_data_service(),
@@ -74,7 +79,7 @@ async def create_enterprise(
     )
     try:
         enterprise, sync_info = await service.create_enterprise(
-            user_id=req.user_id,
+            user_id=current_user.id,  # 鉴权后强制归属当前用户，忽略请求体 user_id
             name=req.name,
             credit_code=req.credit_code,
         )
@@ -127,15 +132,23 @@ async def get_enterprise(
 async def update_enterprise(
     enterprise_id: str,
     req: EnterpriseUpdateRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """更新企业补充信息"""
+    """更新企业补充信息（需登录 + 归属校验：仅限本人企业）"""
     service = ProfileService(
         db=db,
         data_service=get_enterprise_data_service(),
         embedding_client=get_embedding_client(),
         vector_store=get_vector_store(),
     )
+    # 归属校验：只能改自己的企业画像
+    try:
+        existing = await service.get_enterprise(enterprise_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=e.message)
+    if existing.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="无权修改该企业画像")
     try:
         ent, info = await service.update_enterprise(
             enterprise_id, req.model_dump(exclude_none=True)
