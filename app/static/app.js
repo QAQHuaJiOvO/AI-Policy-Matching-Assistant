@@ -443,10 +443,10 @@ function app() {
       const items = (this.matchResult && this.matchResult.items) || [];
       return items.filter(i => (Number(i.match_score) || 0) >= 60);
     },
-    /** 只返回未满足（有风险）的条件，供卡片「需关注」展示 */
+    /** 需关注条件：明确不满足（met=false）或信息不足（is_info_gap），前端按 is_info_gap 区分标记 */
     riskyConditions(item) {
       const conds = (item && item.condition_analysis) || [];
-      return conds.filter(c => c.met === false);
+      return conds.filter(c => c.met === false || c.is_info_gap);
     },
     scoreColor(score) {
       const s = Number(score) || 0;

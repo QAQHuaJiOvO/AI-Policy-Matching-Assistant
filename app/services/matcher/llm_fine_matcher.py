@@ -229,16 +229,19 @@ class LLMFineMatcher:
                 conditions = []
 
             # 确保每条 condition 完整
+            # is_info_gap：信息不足/未填写，供前端标记与建议计数复用（判定逻辑统一在此）
             valid_conditions = []
             for c in conditions:
                 if isinstance(c, dict):
+                    exp = c.get("explanation", "")
                     valid_conditions.append(
                         {
                             "condition": c.get("condition", ""),
                             "policy_requirement": c.get("policy_requirement", ""),
                             "entity_status": c.get("entity_status", ""),
                             "met": bool(c.get("met", False)),
-                            "explanation": c.get("explanation", ""),
+                            "explanation": exp,
+                            "is_info_gap": ("信息不足" in exp) or ("未填写" in exp),
                         }
                     )
 

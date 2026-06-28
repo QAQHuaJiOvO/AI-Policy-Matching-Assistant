@@ -320,9 +320,12 @@
                       <div class="space-y-1">
                         <template x-for="c in riskyConditions(item)" :key="c.condition">
                           <div class="flex items-start gap-2 text-sm">
-                            <span class="mt-0.5 w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-xs font-bold bg-red-100 text-red-500">✗</span>
+                            <span class="mt-0.5 w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-xs font-bold"
+                              :class="c.is_info_gap ? 'bg-amber-100 text-amber-600' : 'bg-red-100 text-red-500'"
+                              x-text="c.is_info_gap ? '⚠' : '✗'"></span>
                             <div class="flex-1">
                               <span class="font-medium text-slate-700" x-text="c.condition"></span>
+                              <span x-show="c.is_info_gap" class="ml-1 px-1.5 py-0.5 rounded text-xs bg-amber-50 text-amber-600 align-middle">信息不足</span>
                               <span x-show="c.explanation" class="text-slate-400" x-text="' — ' + c.explanation"></span>
                             </div>
                           </div>

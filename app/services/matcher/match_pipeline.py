@@ -161,6 +161,9 @@ class MatchPipeline:
         # 7. 排序
         ranked = ranker.rank(llm_results)[:top_k]
 
+        # 7.5 同标题去重（原文优先，去掉「政策解读」等重复版）
+        ranked = self._dedup_similar_policies(ranked)
+
         # 8. 生成建议
         suggestions = self._generate_suggestions(profile, user_type, ranked)
 
@@ -275,12 +278,22 @@ class MatchPipeline:
     async def _load_active_policies(
         self, target_audience: Optional[str] = None
     ) -> list[Policy]:
-        """加载 active 状态的政策"""
+        """加载可匹配的 active 政策（已拆解 + 有实质支持）。
+
+        过滤两类「不该进匹配」的政策：
+        1. ``pending_parse`` 等未拆解的：条件全空，规则过滤会按懒填写误放行，
+           LLM 又凭标题瞎打高分（如警示公告排第一）。
+        2. 拆解后确认无实质支持的（``policy_types`` 与 ``support_content.type``
+           均空）：纯公告/通知，对企业或个人无实际帮助。
+
+        懒填写原则管「用户画像缺字段放行」，这里管「政策本身没料」——两者不同。
+        """
         stmt = select(Policy).where(Policy.status == "active")
         if target_audience:
             stmt = stmt.where(Policy.target_audience == target_audience)
         result = await self.db.execute(stmt)
-        return list(result.scalars().all())
+        policies = list(result.scalars().all())
+        return [p for p in policies if _is_actionable_policy(p)]
 
     async def _get_enterprise(self, user_id: str) -> Optional[Enterprise]:
         stmt = select(Enterprise).where(Enterprise.user_id == user_id)
@@ -376,19 +389,128 @@ class MatchPipeline:
                 suggestions.append("如有特殊身份（退役军人等）请填写，可匹配专项政策")
 
         # 检查匹配结果中的信息不足标记
-        info_gap_count = 0
+        # 同时数「条件数」与「涉及的政梂数」，文案避免「条」字歧义（原"5条"实为5个条件）
+        condition_gap_count = 0
+        policy_gap_count = 0
         for r in results:
+            gap_in_policy = False
             for c in r.get("condition_analysis", []):
-                exp = c.get("explanation", "")
-                if "信息不足" in exp or "未填写" in exp:
-                    info_gap_count += 1
+                if c.get("is_info_gap"):
+                    condition_gap_count += 1
+                    gap_in_policy = True
+            if gap_in_policy:
+                policy_gap_count += 1
 
-        if info_gap_count > 0:
+        if condition_gap_count > 0:
             suggestions.append(
-                f"有 {info_gap_count} 条匹配条件信息不足，完善画像可获得更精准结果"
+                f"有 {condition_gap_count} 个匹配条件因画像信息缺失无法判定"
+                f"（涉及 {policy_gap_count} 条政策），完善画像可获得更精准结果"
             )
 
         return suggestions[:5]
+
+    @staticmethod
+    def _dedup_similar_policies(
+        ranked: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """同源政策去重：核心标题高度相似只留一条（原文优先、去掉「政策解读」类重复）。
+
+        「解读」类判定：标题含 政策解读 / 解读 / 答记者问 / 图解 / 一图读懂。
+        normalize：去书名号、引号、标点、空白，再反复剥掉结尾解读类后缀。
+        相似判定：normalize 后公共前缀占较短者 ≥ 0.85 即视为同源（容忍同一文件
+        不同发布物的细微差异，如「…政策措施的通知」vs「…政策的通知政策解读」）；
+        较短者不足 6 字不判，避免短串误命中。同组多条时优先留原文（非解读），
+        同为原文/解读则留分数高者。
+        """
+        interp_keywords = ("政策解读", "解读", "答记者问", "图解", "一图读懂")
+        # 书名号 / 引号 / 常见标点 / 空白：剥掉后再比，避免「《x》政策解读」类干扰
+        strip_chars = "《》“”‘’\"'，。、；：！？（）()【】[]「」—_-· \t　"
+
+        def normalize(title: str) -> str:
+            t = (title or "").strip()
+            for ch in strip_chars:
+                t = t.replace(ch, "")
+            # 反复剥结尾解读类后缀（如「xxx政策解读」→「xxx」）
+            changed = True
+            while changed:
+                changed = False
+                for kw in interp_keywords:
+                    if t.endswith(kw):
+                        t = t[: -len(kw)]
+                        changed = True
+            return t
+
+        def is_interp(title: str) -> bool:
+            return any(kw in (title or "") for kw in interp_keywords)
+
+        def core_similar(a: str, b: str) -> bool:
+            na, nb = normalize(a), normalize(b)
+            if not na or not nb:
+                return False
+            if na == nb:
+                return True
+            shorter, longer = (na, nb) if len(na) <= len(nb) else (nb, na)
+            if len(shorter) < 6:
+                return False  # 太短，前缀比例/子串都不可靠，宁可不并
+            # 1) 前缀高度重合：同一文件不同文种（如「政策措施的通知」vs「政策的通知」）
+            common = 0
+            for ca, cb in zip(na, nb):
+                if ca == cb:
+                    common += 1
+                else:
+                    break
+            if common / len(shorter) >= 0.85:
+                return True
+            # 2) 子串包含：解读版短标题（如「XX实施办法」）含于原文版长标题
+            #    （「…关于印发XX实施办法的通知」），门槛 ≥8 字防短串误命中
+            if len(shorter) >= 8 and shorter in longer:
+                return True
+            return False
+
+        # 贪心分组：与组内任一成员核心相似即并入（避免相似度无传递性的漏并）
+        groups: list[list[int]] = []  # 每个元素为同组下标列表
+        for idx, r in enumerate(ranked):
+            title = r.get("policy_title", "")
+            placed = False
+            for g in groups:
+                if any(
+                    core_similar(title, ranked[m].get("policy_title", "")) for m in g
+                ):
+                    g.append(idx)
+                    placed = True
+                    break
+            if not placed:
+                groups.append([idx])
+
+        # 每组择优：原文（非解读）优先；同为原文/解读则分数高者优先
+        keep: set[int] = set()
+        for g in groups:
+            if len(g) == 1:
+                keep.add(g[0])
+                continue
+            originals = [i for i in g if not is_interp(ranked[i].get("policy_title", ""))]
+            pool = originals if originals else g
+            keep.add(max(pool, key=lambda i: ranked[i].get("match_score", 0)))
+
+        return [r for i, r in enumerate(ranked) if i in keep]
+
+
+def _is_actionable_policy(policy: Policy) -> bool:
+    """政策是否「可匹配」：已拆解 且 有实质支持。
+
+    复用拆解阶段已有字段（``parse_status`` / ``policy_types`` 列 /
+    ``parse_result.support_content.type``），不碰 JSONB 查询、跨库无差异：
+    - 必须 ``parse_status == "parsed"``：未拆解的政策条件全空，规则过滤会误放行。
+    - 且 ``policy_types`` 非空 或 ``support_content.type`` 非空：确认对企业/个人有
+      实质支持，挡掉纯公告/警示类（如「关于警惕…诈骗的声明」）。
+    """
+    if policy.parse_status != "parsed":
+        return False
+    has_type = bool(policy.policy_types)
+    pr = policy.parse_result
+    support = pr.get("support_content") if isinstance(pr, dict) else None
+    has_support = bool(isinstance(support, dict) and support.get("type"))
+    return has_type or has_support
 
 
 def _calc_days_remaining(deadline: Optional[date]) -> Optional[int]:
