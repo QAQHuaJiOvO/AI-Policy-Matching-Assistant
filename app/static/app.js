@@ -11,6 +11,30 @@ const API = '/api/v1';
 
 let _refreshing = null; // 并发刷新去重锁（多个 401 只刷新一次）
 
+/** 把后端错误 detail 格式化成人类可读字符串。
+ *  - 字符串：后端 HTTPException(detail="xxx") 直接用
+ *  - 数组：FastAPI 422 校验错误 [{loc, msg}, ...]，抽字段名 + msg（去掉 Pydantic 的 "Value error, " 前缀）
+ *  - 其他对象：取 message/msg 兜底
+ *  修复点：原先 detail 是数组时直接拼成字符串会变成 "[object Object]"，吞掉真实校验提示。
+ */
+function formatDetail(detail) {
+  if (detail == null) return '';
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail.map(function (e) {
+      if (typeof e === 'string') return e;
+      if (e && typeof e === 'object') {
+        const field = Array.isArray(e.loc) ? e.loc[e.loc.length - 1] : '';
+        const msg = (e.msg || JSON.stringify(e)).replace(/^Value error,\s*/, '');
+        return (field && field !== 'body') ? field + ': ' + msg : msg;
+      }
+      return String(e);
+    }).join('；');
+  }
+  if (typeof detail === 'object') return detail.message || detail.msg || JSON.stringify(detail);
+  return String(detail);
+}
+
 /** 统一 fetch 封装：自动 JSON、自动带 access token、401 自动 refresh 重试一次 */
 async function api(path, opts = {}) {
   const doFetch = async (authToken) => {
@@ -36,7 +60,7 @@ async function api(path, opts = {}) {
     let detail = res.statusText;
     try {
       const j = await res.json();
-      detail = j.detail || JSON.stringify(j);
+      detail = formatDetail(j.detail) || JSON.stringify(j);
     } catch (_) { /* 非 JSON 错误体 */ }
     throw new Error(`${res.status} ${detail}`);
   }
