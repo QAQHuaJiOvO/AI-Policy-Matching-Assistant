@@ -84,7 +84,7 @@ class AuthService:
             region_code=req.region_code,
             user_type=req.user_type,
             profile_completeness=0,
-            last_login_at=datetime.now(timezone.utc),
+            last_login_at=datetime.utcnow(),
             password_hash=hash_password(req.password),
         )
         self.db.add(user)
@@ -107,7 +107,7 @@ class AuthService:
         ):
             raise InvalidCredentialsError()
 
-        user.last_login_at = datetime.now(timezone.utc)
+        user.last_login_at = datetime.utcnow()
         await self.db.flush()
 
         access, refresh = await self._issue_tokens(user.id)
