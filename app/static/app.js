@@ -236,7 +236,7 @@ function app() {
     chat: { userId: '', userName: '', userType: '', sessionId: '', input: '', messages: [], pendingPolicyId: '' },
 
     // ---- 政策详情弹窗 ----
-    policyModal: { open: false, data: null },
+    policyModal: { open: false, data: null, detailTab: 'explain', view: null },
 
     // ---- Toast ----
     toasts: [],
@@ -581,6 +581,9 @@ function app() {
       try {
         const p = await api('/policies/' + encodeURIComponent(id));
         this.policyModal.data = p;
+        // 预计算解读视图（拍平 parse_result 供模板直接渲染），并选默认 Tab
+        this.policyModal.view = this._buildPolicyView(p);
+        this.policyModal.detailTab = (p && p.parse_result) ? 'explain' : 'source';
         this.policyModal.open = true;
       } catch (e) {
         this.toast('加载详情失败：' + e.message, 'error');
@@ -607,6 +610,108 @@ function app() {
 
     formatParse(obj) {
       try { return JSON.stringify(obj, null, 2); } catch (_) { return String(obj); }
+    },
+
+    // ============================================================
+    // 政策解读渲染：把 parse_result 拍平成可直接展示的结构
+    // （模板里 Alpine 不支持可选链 ?.，深层字段抽取统一在此完成）
+    // ============================================================
+    // 金额：元 → 亿/万/元 可读化；空值返回 null
+    fmtMoney(v) {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      if (isNaN(n) || !isFinite(n)) return null;
+      const trim = (s) => s.replace(/\.?0+$/, '');
+      if (n >= 1e8) return trim((n / 1e8).toFixed(2)) + ' 亿';
+      if (n >= 1e4) return trim((n / 1e4).toFixed(2)) + ' 万';
+      return String(n) + ' 元';
+    },
+    // 支持内容：{ type, amount, desc, duration } 或 null
+    supportView(parse) {
+      const sc = parse && parse.support_content;
+      if (!sc) return null;
+      const amt = sc.amount || {};
+      const TYPE = { max: '最高', monthly: '每月', month: '每月', one_time: '一次性', tax_deduction: '税收减免', subsidized_housing: '保障性住房', value: '补贴' };
+      const money = this.fmtMoney(amt.max_value != null ? amt.max_value : amt.value);
+      const prefix = TYPE[amt.type] || '';
+      return {
+        type: sc.type || '',
+        amount: money ? (prefix ? prefix + ' ' + money : money) : '',
+        desc: amt.description || sc.description || '',
+        duration: sc.duration || '',
+      };
+    },
+    // 申报条件：[{ label, text }] 或 []
+    reqItems(parse) {
+      if (!parse) return [];
+      const out = [];
+      const has = (v) => v !== null && v !== undefined && v !== '';
+      const push = (label, text) => { if (has(text)) out.push({ label, text: String(text) }); };
+      if (parse.target_audience === 'enterprise') {
+        const r = parse.enterprise_requirements || {};
+        push('注册要求', r.registration_requirement);
+        const sc = r.scale_requirements || {};
+        push('营收要求', sc.revenue_min != null ? '不低于 ' + (this.fmtMoney(sc.revenue_min) || sc.revenue_min) : null);
+        push('员工人数', sc.employee_min != null ? '不少于 ' + sc.employee_min + ' 人' : null);
+        push('资质要求', (r.qualification_requirements || []).length ? r.qualification_requirements.join('、') : null);
+        push('成立年限', r.establishment_years_min != null ? '满 ' + r.establishment_years_min + ' 年' : null);
+        const ip = r.ip_requirements || {};
+        push('发明专利', ip.invention_patent_min != null ? '不少于 ' + ip.invention_patent_min + ' 项' : null);
+        push('其他要求', (r.other_requirements || []).length ? r.other_requirements.join('、') : null);
+      } else {
+        const r = parse.personal_requirements || {};
+        push('年龄', (r.age_min != null || r.age_max != null) ? [r.age_min, r.age_max].filter(has).join(' ~ ') + ' 岁' : null);
+        push('学历要求', r.education_min);
+        push('就业状态', (r.employment_status || []).length ? r.employment_status.join('、') : null);
+        push('户籍要求', r.hukou_requirement);
+        push('年收入上限', r.income_max != null ? '不超过 ' + (this.fmtMoney(r.income_max) || r.income_max) : null);
+        push('社保年限', r.social_security_years_min != null ? '满 ' + r.social_security_years_min + ' 年' : null);
+        push('住房要求', r.housing_requirement);
+        push('特殊身份', (r.special_identity || []).length ? r.special_identity.join('、') : null);
+        push('婚姻状况', r.marital_status);
+        push('抚养要求', r.dependents_requirement);
+      }
+      return out;
+    },
+    // 适用范围-行业：{ tags:[], desc } 或 null
+    industryView(parse) {
+      const ind = parse && parse.industry_scope;
+      if (!ind) return null;
+      const tags = (ind.included || []).filter((t) => t);
+      if (!tags.length && !ind.description) return null;
+      return { tags, desc: ind.description || '' };
+    },
+    // 适用范围-地区：文本串或 ''
+    regionText(parse) {
+      const reg = parse && parse.region_scope;
+      if (!reg) return '';
+      const parts = [];
+      if (reg.scope_type) parts.push(reg.scope_type);
+      const cities = (reg.cities || []).filter((c) => c);
+      const provs = (reg.provinces || []).filter((p) => p);
+      if (cities.length) parts.push(cities.join('/'));
+      else if (provs.length) parts.push(provs.join('/'));
+      return parts.join(' · ');
+    },
+    // 申报信息：{ deadline, dept, method, materials:[] } 或 null
+    appInfoView(parse) {
+      const ai = parse && parse.application_info;
+      if (!ai) return null;
+      const materials = (ai.required_materials || []).filter((m) => m);
+      if (!ai.application_deadline && !ai.accepting_department && !ai.application_method && !materials.length) return null;
+      return { deadline: ai.application_deadline || '', dept: ai.accepting_department || '', method: ai.application_method || '', materials };
+    },
+    // 一次性拍平：{ support, reqs, industry, region, appInfo } 或 null（parse_result 为空时）
+    _buildPolicyView(p) {
+      const parse = p && p.parse_result;
+      if (!parse) return null;
+      return {
+        support: this.supportView(parse),
+        reqs: this.reqItems(parse),
+        industry: this.industryView(parse),
+        region: this.regionText(parse),
+        appInfo: this.appInfoView(parse),
+      };
     },
 
     // ============================================================
