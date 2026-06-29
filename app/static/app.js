@@ -199,7 +199,9 @@ function app() {
     backends: {},
 
     // ---- 匹配表单 ----
-    form: { user_type: 'enterprise', profile: emptyProfile() },
+    // boundProfileId：当前匹配表单绑定的个人主页画像 id（enterprise_id/individual_id），
+    //                 用于「存到我的画像」定位 PUT 目标；匿名或未绑定时为 null。
+    form: { user_type: 'enterprise', profile: emptyProfile(), boundProfileId: null },
     matchResult: null,
     loading: { match: false, policies: false, chat: false },
 
@@ -266,6 +268,11 @@ function app() {
       if (key === 'policies' && !this.policies.items.length) this.loadPolicies();
       if (key === 'overview') this.loadOverview();
       if (key === 'profile' && this.auth.loggedIn) this.loadProfilePage();
+      // 登录用户进匹配视图：自动载入个人主页画像（每用户每会话一次，避免覆盖手填）
+      if (key === 'match' && this.auth.loggedIn && !this._matchProfileLoaded) {
+        this._matchProfileLoaded = true;  // 先置位，防止异步期间重复触发
+        this._autoLoadMatchProfile();
+      }
       // 匿名引导：首次进匹配/对话 tab 提示「登录后更精准」（每会话一次）
       if ((key === 'match' || key === 'chat') && !this.auth.loggedIn && !sessionStorage.getItem('anon_hint_shown')) {
         sessionStorage.setItem('anon_hint_shown', '1');
@@ -303,6 +310,44 @@ function app() {
     // ============================================================
     // 匹配
     // ============================================================
+    /** 进匹配视图时自动载入个人主页画像（登录态，每会话一次） */
+    async _autoLoadMatchProfile() {
+      if (!this.auth.loggedIn) return;
+      try {
+        const res = await this._loadProfileList();
+        const items = res.items || [];
+        if (items.length) {
+          this.applyDbProfileToForm(items[0]);
+          this.matchResult = null;
+        }
+        // 无画像：保持空表单，不阻塞（用户可手填或去个人主页创建）
+      } catch (e) {
+        console.warn('自动载入个人主页画像失败', e);  // 失败静默，不影响手填匹配
+      }
+    },
+
+    /** 把个人主页 DB 画像（IndividualResponse/EnterpriseResponse）映射进匹配表单 */
+    applyDbProfileToForm(dbProfile) {
+      const userType = this.auth.userType || 'individual';
+      this.form.user_type = userType;
+      const f = { ...emptyProfile() };
+      // 同名字段直接搬入（emptyProfile 的 key，跳过 _str 临时字段）
+      for (const k of Object.keys(f)) {
+        if (k.endsWith('_str')) continue;
+        const v = dbProfile[k];
+        if (v !== null && v !== undefined && v !== '') f[k] = v;
+      }
+      // 数组字段 → 逗号分隔字符串（匹配表单用 _str 编辑）
+      if (userType === 'enterprise') {
+        if (Array.isArray(dbProfile.industry_tags)) f.industry_tags_str = dbProfile.industry_tags.join(', ');
+        if (Array.isArray(dbProfile.qualifications)) f.qualifications_str = dbProfile.qualifications.join(', ');
+      } else if (Array.isArray(dbProfile.special_identities)) {
+        f.special_identities_str = dbProfile.special_identities.join(', ');
+      }
+      this.form.profile = f;
+      this.form.boundProfileId = dbProfile.enterprise_id || dbProfile.individual_id || null;
+    },
+
     setUserType(t) {
       this.form.user_type = t;
       this.matchResult = null;
@@ -717,6 +762,7 @@ function app() {
         localStorage.setItem('access_token', res.access_token);
         localStorage.setItem('refresh_token', res.refresh_token);
         this.auth = { loggedIn: true, userId: res.user.id, name: res.user.name || '(未命名)', userType: res.user.user_type || '' };
+        this._matchProfileLoaded = false;  // 新登录用户：下次进匹配视图载入其个人主页画像
         m.open = false;
         this.toast((m.mode === 'login' ? '登录' : '注册') + '成功', 'success');
         // 登录/注册后把匿名期间的匹配结果 + 对话迁移归档
@@ -736,6 +782,10 @@ function app() {
       clearAuth();
       this.auth = { loggedIn: false, userId: '', name: '', userType: '' };
       this.chat.userId = ''; this.chat.userName = ''; this.chat.sessionId = '';
+      this._matchProfileLoaded = false;   // 登出：清画像载入态
+      this.form.boundProfileId = null;    // 解绑个人主页画像（匿名不可保存）
+      this.form.profile = emptyProfile(); // 清空表单残留画像，回到匿名空表单
+      this.matchResult = null;            // 一并清空上一次匹配结果
       this.toast('已登出', 'success');
     },
 
@@ -816,41 +866,14 @@ function app() {
     async saveProfile() {
       const p = this.profilePage.activeProfile;
       if (!p) return;
-      const f = this.profilePage.editForm;
+      const userType = this.auth.userType || 'individual';
+      const body = this._buildUpdateBody(this.profilePage.editForm, userType);
       this.profilePage.saving = true;
       try {
-        // 构建更新 body（仅含可编辑字段）
-        const body = {};
-        const userType = this.auth.userType || 'individual';
-        if (userType === 'enterprise') {
-          // EnterpriseUpdateRequest 字段
-          if (f.revenue_estimate != null && f.revenue_estimate !== '') body.revenue_estimate = f.revenue_estimate;
-          if (f.employee_count != null && f.employee_count !== '') body.employee_count = Number(f.employee_count);
-          if (f.scale_level) body.scale_level = f.scale_level;
-          if (f.qualifications_str) body.qualifications = f.qualifications_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
-          if (f.invention_patents != null && f.invention_patents !== '') body.invention_patents = Number(f.invention_patents);
-          if (f.rd_ratio) body.rd_ratio = f.rd_ratio;
-          if (f.business_scope_detail) body.business_scope_detail = f.business_scope_detail;
-          await api('/enterprises/' + encodeURIComponent(p.enterprise_id), { method: 'PUT', body });
-        } else {
-          // IndividualUpdateRequest 字段（IndividualCreateRequest 的全部可选字段）
-          if (f.name) body.name = f.name;
-          if (f.gender) body.gender = f.gender;
-          if (f.age != null && f.age !== '') body.age = Number(f.age);
-          if (f.hukou_region_code) body.hukou_region_code = f.hukou_region_code;
-          if (f.current_region_code) body.current_region_code = f.current_region_code;
-          if (f.education) body.education = f.education;
-          if (f.employment_status) body.employment_status = f.employment_status;
-          if (f.monthly_income != null && f.monthly_income !== '') body.monthly_income = Number(f.monthly_income);
-          if (f.annual_income != null && f.annual_income !== '') body.annual_income = Number(f.annual_income);
-          if (f.social_security_years != null && f.social_security_years !== '') body.social_security_years = Number(f.social_security_years);
-          if (f.marital_status) body.marital_status = f.marital_status;
-          if (f.housing_type) body.housing_type = f.housing_type;
-          if (f.has_house_in_city) body.has_house_in_city = true;
-          if (f.special_identities_str) body.special_identities = f.special_identities_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
-          if (f.has_children) body.has_children = true;
-          await api('/individuals/' + encodeURIComponent(p.individual_id), { method: 'PUT', body });
-        }
+        const endpoint = userType === 'enterprise'
+          ? '/enterprises/' + encodeURIComponent(p.enterprise_id)
+          : '/individuals/' + encodeURIComponent(p.individual_id);
+        await api(endpoint, { method: 'PUT', body });
         this.toast('画像已保存', 'success');
         this.profilePage.editing = false;
         // 刷新画像数据
@@ -859,6 +882,61 @@ function app() {
         this.toast('保存失败：' + e.message, 'error');
       } finally {
         this.profilePage.saving = false;
+      }
+    },
+
+    /** 由编辑表单（含 _str 临时字段）构建后端 PUT body，按用户类型过滤可写字段。
+     *  个人主页 saveProfile 与匹配视图 saveMatchProfile 共用，避免重复造轮子。
+     *  企业仅补充字段可写（工商同步字段后端不接受）；个人全字段可选。 */
+    _buildUpdateBody(f, userType) {
+      const body = {};
+      const hasNum = v => v !== '' && v != null;
+      if (userType === 'enterprise') {
+        if (f.revenue_estimate) body.revenue_estimate = f.revenue_estimate;
+        if (hasNum(f.employee_count)) body.employee_count = Number(f.employee_count);
+        if (f.scale_level) body.scale_level = f.scale_level;
+        if (f.qualifications_str) body.qualifications = f.qualifications_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+        if (hasNum(f.invention_patents)) body.invention_patents = Number(f.invention_patents);
+        if (f.rd_ratio) body.rd_ratio = f.rd_ratio;
+        if (f.business_scope_detail) body.business_scope_detail = f.business_scope_detail;
+      } else {
+        if (f.name) body.name = f.name;
+        if (f.gender) body.gender = f.gender;
+        if (hasNum(f.age)) body.age = Number(f.age);
+        if (f.hukou_region_code) body.hukou_region_code = f.hukou_region_code;
+        if (f.hukou_region_name) body.hukou_region_name = f.hukou_region_name;
+        if (f.current_region_code) body.current_region_code = f.current_region_code;
+        if (f.current_region_name) body.current_region_name = f.current_region_name;
+        if (f.education) body.education = f.education;
+        if (f.employment_status) body.employment_status = f.employment_status;
+        if (hasNum(f.monthly_income)) body.monthly_income = Number(f.monthly_income);
+        if (hasNum(f.annual_income)) body.annual_income = Number(f.annual_income);
+        if (hasNum(f.social_security_years)) body.social_security_years = Number(f.social_security_years);
+        if (f.marital_status) body.marital_status = f.marital_status;
+        if (f.housing_type) body.housing_type = f.housing_type;
+        if (f.has_house_in_city) body.has_house_in_city = true;
+        if (f.special_identities_str) body.special_identities = f.special_identities_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+        if (f.has_children) body.has_children = true;
+      }
+      return body;
+    },
+
+    /** 把匹配表单当前内容保存回个人主页画像（登录态，需已绑定画像）。
+     *  「开始匹配」本身不写库——此按钮才是同步入口，匿名手填匹配行为不变。 */
+    async saveMatchProfile() {
+      const id = this.form.boundProfileId;
+      if (!id) { this.toast('未绑定个人主页画像，无法保存', 'error'); return; }
+      const userType = this.form.user_type;
+      const body = this._buildUpdateBody(this.form.profile, userType);
+      if (!Object.keys(body).length) { this.toast('没有可保存的字段', 'error'); return; }
+      try {
+        const endpoint = userType === 'enterprise'
+          ? '/enterprises/' + encodeURIComponent(id)
+          : '/individuals/' + encodeURIComponent(id);
+        await api(endpoint, { method: 'PUT', body });
+        this.toast('已保存到个人主页画像', 'success');
+      } catch (e) {
+        this.toast('保存失败：' + e.message, 'error');
       }
     },
 

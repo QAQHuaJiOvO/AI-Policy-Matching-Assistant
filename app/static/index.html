@@ -253,6 +253,12 @@
             </button>
             <button @click="resetForm" class="px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 text-sm">重置</button>
           </div>
+          <!-- 登录且已载入个人主页画像：把匹配表单改动存回个人主页（匹配本身不写库） -->
+          <button x-show="auth.loggedIn && form.boundProfileId" @click="saveMatchProfile()"
+            class="mt-2 w-full px-4 py-2 rounded-xl ring-1 ring-gov-200 text-gov-700 hover:bg-gov-50 text-sm font-medium transition flex items-center justify-center gap-1">
+            <span>💾 存到我的画像</span>
+          </button>
+          <p x-show="auth.loggedIn && form.boundProfileId" class="mt-1.5 text-xs text-slate-400 text-center">已载入个人主页画像，改动可存回</p>
         </div>
 
         <!-- ===== 右：匹配结果 ===== -->
