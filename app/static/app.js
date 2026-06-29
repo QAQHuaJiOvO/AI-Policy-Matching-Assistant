@@ -206,6 +206,8 @@ function app() {
     //                 用于「存到我的画像」定位 PUT 目标；匿名或未绑定时为 null。
     form: { user_type: 'enterprise', profile: emptyProfile(), boundProfileId: null },
     matchResult: null,
+    // 匹配进度面板状态（由 SSE stage / progress 事件驱动更新）
+    matchProgress: { stage: '', label: '正在准备…', candidates: 0, matched: 0 },
     loading: { match: false, saveMatch: false, policies: false, chat: false },
 
     // ---- 选项（模板引用） ----
@@ -415,6 +417,7 @@ function app() {
       this._closeStream?.();
       this.loading.match = true;
       this.matchResult = null;
+      this.matchProgress = { stage: '', label: '正在准备…', candidates: 0, matched: 0 };
       try {
         const body = { user_type: this.form.user_type, profile, top_k: 20 };
         if (this.auth.loggedIn) body.user_id = this.auth.userId;  // 登录后匹配结果落库
@@ -443,10 +446,20 @@ function app() {
       es.onmessage = (ev) => {
         let msg;
         try { msg = JSON.parse(ev.data); } catch (_) { return; }
-        if (msg.type === 'progress') {
+        if (msg.type === 'stage') {
+          // 阶段进度：加载 / 筛选 / 召回 / 精细匹配 / 排序
+          this.matchProgress.stage = msg.stage || '';
+          this.matchProgress.label = msg.label || this.matchProgress.label;
+          if (msg.candidates != null) this.matchProgress.candidates = msg.candidates;
+        } else if (msg.type === 'progress') {
           // 逐批累积预览（未排序，先让用户看到算出来的部分）
           this.matchResult.items.push(...msg.items);
           this.matchResult.total = this.matchResult.items.length;
+          // 进度计数：后端 meta 提供精确值，缺失时退回本地已收 items 数
+          if (msg.total_candidates) this.matchProgress.candidates = msg.total_candidates;
+          this.matchProgress.matched = (msg.matched != null)
+            ? msg.matched
+            : this.matchResult.items.length;
         } else if (msg.type === 'done') {
           // 最终排序结果替换预览
           this.matchResult = msg.result;
@@ -473,6 +486,8 @@ function app() {
     _pollMatch(taskId) {
       let stopped = false;
       this._pollStop = () => { stopped = true; };
+      // SSE 断开转轮询兜底：中间阶段进度已丢失，给个明确文案让用户知道还在等
+      this.matchProgress.label = '连接重连中，正在等待结果…';
       const poll = async () => {
         if (stopped) return;
         try {

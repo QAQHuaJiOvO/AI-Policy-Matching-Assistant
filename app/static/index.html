@@ -284,9 +284,21 @@
             <p class="text-slate-500">填写左侧画像信息，点击「开始匹配」<br />系统将按 规则过滤 ∩ 向量召回 ∩ LLM 精细匹配 返回可解释结果。</p>
           </div>
 
-          <div x-show="loading.match" class="bg-white rounded-2xl ring-1 ring-slate-200 p-12 text-center">
-            <div class="inline-block w-10 h-10 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin"></div>
-            <p class="mt-3 text-slate-500 text-sm">正在调用匹配引擎（规则 → 向量 → LLM）…</p>
+          <div x-show="loading.match" class="bg-white rounded-2xl ring-1 ring-slate-200 p-8">
+            <div class="flex items-center gap-3">
+              <div class="inline-block w-8 h-8 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin shrink-0"></div>
+              <div class="flex-1 min-w-0">
+                <p class="text-slate-700 font-medium text-sm" x-text="matchProgress.label"></p>
+                <p class="text-xs text-slate-400 mt-1"
+                   x-show="matchProgress.candidates"
+                   x-text="'已精细匹配 ' + matchProgress.matched + ' / ' + matchProgress.candidates + ' 条候选政策'"></p>
+              </div>
+            </div>
+            <!-- 进度条：已匹配 / 候选 -->
+            <div class="mt-3 h-1.5 bg-slate-100 rounded-full overflow-hidden" x-show="matchProgress.candidates">
+              <div class="h-full bg-gov-500 transition-all duration-300"
+                   :style="`width:${matchProgress.candidates ? Math.min(100, Math.round(matchProgress.matched / matchProgress.candidates * 100)) : 4}%`"></div>
+            </div>
           </div>
 
           <template x-if="matchResult">

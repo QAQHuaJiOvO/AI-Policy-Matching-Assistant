@@ -59,8 +59,10 @@ class LLMFineMatcher:
         保留并发收益），单批超时/失败自动降级 MockLLM。
 
         Args:
-            on_batch: 可选异步回调，每批结果完成后调用 await on_batch(results)，
-                用于 SSE 流式「边算边看」。None 时等价原实现（全部完成后返回）。
+            on_batch: 可选异步回调，每批结果完成后调用
+                ``await on_batch(results, meta)``，meta 携带候选总数 / 累计已匹配 /
+                总批数 / 已完成批数，供 SSE ``progress`` 事件前端展示「已精细匹配
+                N/M 条」+ 进度条（流式「边算边看」）。None 时等价原实现（全部完成后返回）。
 
         Returns:
             匹配结果列表（按完成顺序累积；最终排序由 pipeline 负责）
@@ -77,15 +79,27 @@ class LLMFineMatcher:
             for batch in batches
         ]
 
+        # meta 进度计数：候选总数 = 本批匹配收到的 policies 长度（pipeline 把候选全量
+        # 传入）；总批数 = 向上取整划分；逐批完成时累计 matched。
+        total_candidates = len(policies)
+        total_batches = len(batches)
+        batch_done = 0
         all_results: list[dict[str, Any]] = []
         # as_completed：所有批次并发跑，按完成顺序逐个处理（保留并发）。
         # 相比 gather，可在每批完成时即时回调，支撑「边算边看」。
         for coro in asyncio.as_completed(coros):
             results = await coro
             all_results.extend(results)
+            batch_done += 1
             if on_batch is not None:
+                meta = {
+                    "total_candidates": total_candidates,
+                    "matched": len(all_results),  # 累计已匹配
+                    "total_batches": total_batches,
+                    "batch_done": batch_done,
+                }
                 try:
-                    await on_batch(results)
+                    await on_batch(results, meta)
                 except Exception:
                     logger.warning("on_batch 回调异常，已忽略", exc_info=True)
 

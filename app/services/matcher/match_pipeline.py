@@ -39,6 +39,21 @@ from app.utils.id_gen import gen_match_id
 logger = logging.getLogger(__name__)
 
 
+async def _emit_progress(on_progress: Any, payload: dict[str, Any]) -> None:
+    """安全发射一个「阶段进度」事件给可选的 on_progress 回调。
+
+    on_progress 为 None（定时任务 / recalc 等不传）时直接 return；回调自身异常
+    吞掉记 debug（不阻塞匹配主流程）。风格对齐 ``llm_fine_matcher`` 的 on_batch
+    异常处理。
+    """
+    if on_progress is None:
+        return
+    try:
+        await on_progress(payload)
+    except Exception:
+        logger.debug("on_progress 回调异常，已忽略", exc_info=True)
+
+
 class MatchPipeline:
     """统一匹配引擎"""
 
@@ -64,12 +79,20 @@ class MatchPipeline:
         top_k: int = 20,
         user_id: Optional[str] = None,
         on_batch: Any = None,
+        on_progress: Any = None,
     ) -> dict[str, Any]:
         """实时匹配（用户传入画像信息，不强制保存）
 
         对应文档 11.3 match_realtime。
+
+        Args:
+            on_batch: 透传给精细匹配器，每批 LLM 结果完成时回调（携带进度 meta）。
+            on_progress: 可选异步回调，匹配各阶段发射「阶段事件」
+                （``{"type":"stage", "stage":..., "label":..., ...计数}``），供 SSE
+                前端展示「在干嘛、进度到哪」。默认 None（定时任务 / recalc 不传）。
         """
         logger.info("开始实时匹配: user_type=%s, top_k=%d", user_type, top_k)
+        await _emit_progress(on_progress, {"stage": "loading", "label": "正在加载政策库…"})
 
         # 1. 加载所有 active 政策
         all_policies = await self._load_active_policies(target_audience=user_type)
@@ -89,6 +112,13 @@ class MatchPipeline:
                 if individual_rule_filter.individual_rule_filter(profile, p)
             ]
         logger.info("硬规则过滤: %d -> %d 条", len(all_policies), len(filtered))
+        await _emit_progress(
+            on_progress,
+            {
+                "stage": "filtering",
+                "label": f"硬规则筛选完成：{len(all_policies)} → {len(filtered)} 条",
+            },
+        )
 
         if not filtered:
             # 过滤后为空，直接返回（懒填写场景仍可能有结果）
@@ -108,6 +138,10 @@ class MatchPipeline:
         except Exception as e:
             logger.warning("向量召回失败，跳过: %s", e)
             recalled = []
+        await _emit_progress(
+            on_progress,
+            {"stage": "recalling", "label": "向量召回完成，正在取交集…"},
+        )
 
         # 4. 取交集（规则过滤 ∩ 向量召回）
         recalled_policy_ids = {
@@ -129,6 +163,14 @@ class MatchPipeline:
             candidates = filtered
 
         logger.info("最终候选: %d 条政策", len(candidates))
+        await _emit_progress(
+            on_progress,
+            {
+                "stage": "matching",
+                "label": f"开始 LLM 精细匹配（{len(candidates)} 条候选）…",
+                "candidates": len(candidates),
+            },
+        )
 
         # 5. LLM 精细匹配
         policies_data = [
@@ -159,6 +201,9 @@ class MatchPipeline:
                 r["level"] = pol.level or ""
 
         # 7. 排序
+        await _emit_progress(
+            on_progress, {"stage": "ranking", "label": "正在排序与生成建议…"}
+        )
         ranked = ranker.rank(llm_results)[:top_k]
 
         # 7.5 同标题去重（原文优先，去掉「政策解读」等重复版）

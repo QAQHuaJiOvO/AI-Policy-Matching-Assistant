@@ -140,8 +140,16 @@ async def _run_match(
     """
     key = _TASK_KEY.format(task_id)
 
-    async def on_batch(batch_items: list[dict]) -> None:
-        await queue.put({"type": "progress", "items": batch_items})
+    async def on_batch(batch_items: list[dict], meta: Optional[dict] = None) -> None:
+        evt: dict[str, Any] = {"type": "progress", "items": batch_items}
+        if meta:
+            # 精细匹配逐批进度：候选总数 / 累计已匹配 / 总批数 / 已完成批数
+            evt.update(meta)
+        await queue.put(evt)
+
+    async def on_progress(payload: dict) -> None:
+        # 阶段进度事件（loading/filtering/recalling/matching/ranking）
+        await queue.put({"type": "stage", **payload})
 
     try:
         await cache_json_set(key, {"status": "running"}, ttl_seconds=MATCH_TASK_TTL)
@@ -153,6 +161,7 @@ async def _run_match(
                 top_k=top_k,
                 user_id=user_id,
                 on_batch=on_batch,
+                on_progress=on_progress,
             )
             # 实名匹配结果落库（匿名 user_id 为空则跳过）；落库失败不影响返回
             if user_id:
@@ -185,9 +194,10 @@ async def _run_match(
 
 @router.get("/stream/{task_id}")
 async def stream_match(task_id: str) -> StreamingResponse:
-    """SSE 流：逐批推送匹配进度（边算边看）
+    """SSE 流：逐阶段推送匹配进度（边算边看）
 
-    事件类型：progress（一批结果，未排序）/ done（排序后全部 + 建议）/
+    事件类型：stage（阶段进度：加载/筛选/召回/精细匹配/排序）/ progress（一批 LLM
+    结果，未排序，含已匹配 N / 候选 M 计数）/ done（排序后全部 + 建议）/
     error / close。迟到的连接（任务已从内存表移除）从 Redis 补发终态后结束。
     """
     info = _running_tasks.get(task_id)
