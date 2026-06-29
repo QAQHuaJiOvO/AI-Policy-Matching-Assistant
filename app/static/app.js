@@ -132,6 +132,7 @@ const LIST_KEY_MAP = {
   industry_tags_str: 'industry_tags',
   qualifications_str: 'qualifications',
   special_identities_str: 'special_identities',
+  professional_titles_str: 'professional_titles',
 };
 
 // 后端标识可读名
@@ -143,16 +144,18 @@ const BACKEND_LABEL = {
 /** 生成空画像（按用户类型） */
 function emptyProfile() {
   return {
-    name: '', reg_address: '', industry_code: '', industry_name: '',
+    name: '', credit_code: '', legal_rep: '', reg_capital: '', establish_date: '',
+    reg_address: '', industry_code: '', industry_name: '',
     industry_tags_str: '', qualifications_str: '', revenue_estimate: '',
     scale_level: '', employee_count: '', operating_years: '', rd_ratio: '',
     invention_patents: '', business_scope_detail: '',
     // 个人
     gender: '', age: '', current_region_code: '', current_region_name: '',
-    hukou_region_code: '', education: '', employment_status: '',
+    hukou_region_code: '', education: '', graduation_school: '', major: '',
+    employment_status: '', employer_name: '',
     monthly_income: '', annual_income: '', social_security_years: '',
     marital_status: '', housing_type: '', has_house_in_city: false,
-    special_identities_str: '', has_children: false,
+    special_identities_str: '', professional_titles_str: '', has_children: false,
   };
 }
 
@@ -203,7 +206,7 @@ function app() {
     //                 用于「存到我的画像」定位 PUT 目标；匿名或未绑定时为 null。
     form: { user_type: 'enterprise', profile: emptyProfile(), boundProfileId: null },
     matchResult: null,
-    loading: { match: false, policies: false, chat: false },
+    loading: { match: false, saveMatch: false, policies: false, chat: false },
 
     // ---- 选项（模板引用） ----
     cityOptions: CITY_OPTIONS,
@@ -341,8 +344,9 @@ function app() {
       if (userType === 'enterprise') {
         if (Array.isArray(dbProfile.industry_tags)) f.industry_tags_str = dbProfile.industry_tags.join(', ');
         if (Array.isArray(dbProfile.qualifications)) f.qualifications_str = dbProfile.qualifications.join(', ');
-      } else if (Array.isArray(dbProfile.special_identities)) {
-        f.special_identities_str = dbProfile.special_identities.join(', ');
+      } else {
+        if (Array.isArray(dbProfile.special_identities)) f.special_identities_str = dbProfile.special_identities.join(', ');
+        if (Array.isArray(dbProfile.professional_titles)) f.professional_titles_str = dbProfile.professional_titles.join(', ');
       }
       this.form.profile = f;
       this.form.boundProfileId = dbProfile.enterprise_id || dbProfile.individual_id || null;
@@ -908,7 +912,10 @@ function app() {
         if (f.current_region_code) body.current_region_code = f.current_region_code;
         if (f.current_region_name) body.current_region_name = f.current_region_name;
         if (f.education) body.education = f.education;
+        if (f.graduation_school) body.graduation_school = f.graduation_school;
+        if (f.major) body.major = f.major;
         if (f.employment_status) body.employment_status = f.employment_status;
+        if (f.employer_name) body.employer_name = f.employer_name;
         if (hasNum(f.monthly_income)) body.monthly_income = Number(f.monthly_income);
         if (hasNum(f.annual_income)) body.annual_income = Number(f.annual_income);
         if (hasNum(f.social_security_years)) body.social_security_years = Number(f.social_security_years);
@@ -916,6 +923,7 @@ function app() {
         if (f.housing_type) body.housing_type = f.housing_type;
         if (f.has_house_in_city) body.has_house_in_city = true;
         if (f.special_identities_str) body.special_identities = f.special_identities_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+        if (f.professional_titles_str) body.professional_titles = f.professional_titles_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
         if (f.has_children) body.has_children = true;
       }
       return body;
@@ -929,6 +937,7 @@ function app() {
       const userType = this.form.user_type;
       const body = this._buildUpdateBody(this.form.profile, userType);
       if (!Object.keys(body).length) { this.toast('没有可保存的字段', 'error'); return; }
+      this.loading.saveMatch = true;
       try {
         const endpoint = userType === 'enterprise'
           ? '/enterprises/' + encodeURIComponent(id)
@@ -937,6 +946,8 @@ function app() {
         this.toast('已保存到个人主页画像', 'success');
       } catch (e) {
         this.toast('保存失败：' + e.message, 'error');
+      } finally {
+        this.loading.saveMatch = false;
       }
     },
 

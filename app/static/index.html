@@ -145,6 +145,14 @@
             <!-- ===== 企业表单 ===== -->
             <div x-show="form.user_type === 'enterprise'" class="space-y-3">
               <div class="field"><label>企业名称</label><input x-model="form.profile.name" placeholder="宁德时代新能源科技股份有限公司"></div>
+              <div class="grid grid-cols-2 gap-3">
+                <div class="field"><label>信用代码</label><input x-model="form.profile.credit_code" placeholder="统一社会信用代码"></div>
+                <div class="field"><label>法人代表</label><input x-model="form.profile.legal_rep"></div>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div class="field"><label>注册资本(元)</label><input type="number" x-model="form.profile.reg_capital" placeholder="如 50000000"></div>
+                <div class="field"><label>成立日期</label><input type="date" x-model="form.profile.establish_date"></div>
+              </div>
               <div class="field"><label>注册地址</label><input x-model="form.profile.reg_address" placeholder="福建省宁德市蕉城区…"><p class="hint">地域匹配依据，建议含省市</p></div>
               <div class="grid grid-cols-2 gap-3">
                 <div class="field"><label>行业代码</label><input x-model="form.profile.industry_code" placeholder="C3841"></div>
@@ -196,6 +204,10 @@
                 </div>
               </div>
               <div class="grid grid-cols-2 gap-3">
+                <div class="field"><label>毕业院校</label><input x-model="form.profile.graduation_school"></div>
+                <div class="field"><label>专业</label><input x-model="form.profile.major"></div>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
                 <div class="field"><label>居住地（市）</label>
                   <select x-model="form.profile.current_region_code" @change="syncRegionName()"><option value="">不填</option>
                     <template x-for="c in cityOptions" :key="c.code"><option :value="c.code" x-text="c.name"></option></template>
@@ -212,6 +224,7 @@
                   <template x-for="o in employmentOptions" :key="o.v"><option :value="o.v" x-text="o.l"></option></template>
                 </select>
               </div>
+              <div class="field"><label>工作单位</label><input x-model="form.profile.employer_name"></div>
               <div class="grid grid-cols-2 gap-3">
                 <div class="field"><label>月收入(元)</label><input type="number" x-model="form.profile.monthly_income"></div>
                 <div class="field"><label>年收入(元)</label><input type="number" x-model="form.profile.annual_income"></div>
@@ -236,6 +249,7 @@
                 </label>
               </div>
               <div class="field"><label>特殊身份</label><input x-model="form.profile.special_identities_str" placeholder="逗号分隔：应届毕业生,退役军人"></div>
+              <div class="field"><label>职称</label><input x-model="form.profile.professional_titles_str" placeholder="逗号分隔：高级工程师,经济师"></div>
               <label class="flex items-center gap-2 text-sm">
                 <input type="checkbox" x-model="form.profile.has_children" class="w-4 h-4 rounded accent-gov-600">
                 <span>有子女</span>
@@ -254,9 +268,10 @@
             <button @click="resetForm" class="px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 text-sm">重置</button>
           </div>
           <!-- 登录且已载入个人主页画像：把匹配表单改动存回个人主页（匹配本身不写库） -->
-          <button x-show="auth.loggedIn && form.boundProfileId" @click="saveMatchProfile()"
-            class="mt-2 w-full px-4 py-2 rounded-xl ring-1 ring-gov-200 text-gov-700 hover:bg-gov-50 text-sm font-medium transition flex items-center justify-center gap-1">
-            <span>💾 存到我的画像</span>
+          <button x-show="auth.loggedIn && form.boundProfileId" @click="saveMatchProfile()" :disabled="loading.saveMatch"
+            class="mt-2 w-full px-4 py-2 rounded-xl ring-1 ring-gov-200 text-gov-700 hover:bg-gov-50 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium transition flex items-center justify-center gap-1">
+            <span x-show="!loading.saveMatch">💾 存到我的画像</span>
+            <span x-show="loading.saveMatch">保存中…</span>
           </button>
           <p x-show="auth.loggedIn && form.boundProfileId" class="mt-1.5 text-xs text-slate-400 text-center">已载入个人主页画像，改动可存回</p>
         </div>
@@ -726,6 +741,10 @@
                         </select>
                       </div>
                     </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>毕业院校</label><input x-model="profilePage.editForm.graduation_school"></div>
+                      <div class="field"><label>专业</label><input x-model="profilePage.editForm.major"></div>
+                    </div>
                     <!-- 地区 -->
                     <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">地区信息</p>
                     <div class="grid grid-cols-2 gap-3">
@@ -747,6 +766,7 @@
                         <template x-for="o in employmentOptions" :key="o.v"><option :value="o.v" x-text="o.l"></option></template>
                       </select>
                     </div>
+                    <div class="field"><label>工作单位</label><input x-model="profilePage.editForm.employer_name"></div>
                     <div class="grid grid-cols-2 gap-3">
                       <div class="field"><label>月收入(元)</label><input type="number" x-model="profilePage.editForm.monthly_income"></div>
                       <div class="field"><label>年收入(元)</label><input type="number" x-model="profilePage.editForm.annual_income"></div>
@@ -775,6 +795,7 @@
                     <!-- 其他 -->
                     <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">其他信息</p>
                     <div class="field"><label>特殊身份</label><input x-model="profilePage.editForm.special_identities_str" placeholder="逗号分隔：应届毕业生,退役军人"></div>
+                    <div class="field"><label>职称</label><input x-model="profilePage.editForm.professional_titles_str" placeholder="逗号分隔：高级工程师,经济师"></div>
                     <label class="flex items-center gap-2 text-sm">
                       <input type="checkbox" x-model="profilePage.editForm.has_children" class="w-4 h-4 rounded accent-gov-600">
                       <span>有子女</span>
