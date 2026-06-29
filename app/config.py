@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     MILVUS_HOST: str = "localhost"
     MILVUS_PORT: int = 19530
     MILVUS_COLLECTION_PREFIX: str = "policy_assistant_"
+    # 启动连接重试：docker compose 同时拉起 app 与 Milvus，app 可能先于 Milvus 就绪；
+    # 一次失败就降级 InMemory 会让整个进程向量召回恒为 0（且单例不再重连）。
+    # 此处给连接窗口加缓冲，避免瞬时竞态导致永久降级。
+    MILVUS_CONNECT_RETRIES: int = 3  # 含首次的尝试次数
+    MILVUS_CONNECT_RETRY_INTERVAL: float = 2.0  # 重试间隔（秒）
 
     # ---- LLM（DashScope qwen-plus）----
     LLM_BACKEND: str = "openai_compatible"  # openai_compatible / mock

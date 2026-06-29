@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
@@ -252,17 +253,41 @@ class MilvusVectorStore(VectorStore):
 
     # ---- 连接 ----
     def _connect(self) -> None:
-        try:
-            self._connections.connect(
-                alias=self._alias,
-                host=settings.MILVUS_HOST,
-                port=str(settings.MILVUS_PORT),
-            )
-            self._connected = True
-        except Exception as e:
-            raise RuntimeError(
-                f"Milvus 连接失败 {settings.MILVUS_HOST}:{settings.MILVUS_PORT}: {e}"
-            ) from e
+        """连接 Milvus，带可配置重试 + 退避。
+
+        docker compose 同时拉起 app 与 Milvus 时，app 可能先于 Milvus 就绪；
+        若一次失败即降级 InMemory，整个进程的向量召回会恒为 0（且单例不再重连）。
+        故在启动窗口内重试几次，避免瞬时竞态导致永久降级。
+        注意：本重试只覆盖「启动时的短暂不可用」；运行中已降级到 InMemory 的进程
+        仍需重启才能自愈（数据本就在 Milvus，重启后会重新连上）。
+        """
+        attempts = max(1, settings.MILVUS_CONNECT_RETRIES)
+        last_err: Optional[Exception] = None
+        for attempt in range(1, attempts + 1):
+            try:
+                self._connections.connect(
+                    alias=self._alias,
+                    host=settings.MILVUS_HOST,
+                    port=str(settings.MILVUS_PORT),
+                )
+                self._connected = True
+                return
+            except Exception as e:
+                last_err = e
+                logger.warning(
+                    "Milvus 连接失败(第 %d/%d 次) %s:%d: %s",
+                    attempt,
+                    attempts,
+                    settings.MILVUS_HOST,
+                    settings.MILVUS_PORT,
+                    e,
+                )
+                if attempt < attempts:
+                    time.sleep(settings.MILVUS_CONNECT_RETRY_INTERVAL)
+        raise RuntimeError(
+            f"Milvus 连接失败 {settings.MILVUS_HOST}:{settings.MILVUS_PORT}"
+            f"(重试 {attempts} 次仍不可用): {last_err}"
+        ) from last_err
 
     # ---- schema 创建 ----
     def _ensure_collections(self) -> None:

@@ -370,6 +370,59 @@ async def retrieve_policies(
     return await _keyword_retrieve(db, query, top_k)
 
 
+def _tokenize_query(query: str) -> set[str]:
+    """把查询切成 token 集合，供关键词检索匹配标题/标签/正文的子串。
+
+    单纯按空白/标点切分对「无空格中文」无效：整句会变成一个长 token，匹配不到
+    任何标题子串（如「高新技术企业有哪些补贴政策」）。故对连续 CJK 片段额外做
+    2~4 字滑窗 n-gram，让这类查询能拆出「高新技术」「企业」「技术」「补贴」等
+    有意义子串；连续拉丁/数字片段保持整词（小写，英文「API」不被拆碎）。
+    单字符无区分度，丢弃。
+    """
+    tokens: set[str] = set()
+    for chunk in re.split(r"[\s，。、,.;:!?？()（）【】《》\"']+", query or ""):
+        chunk = chunk.strip()
+        if len(chunk) < 2:
+            continue
+        # 拆出连续 CJK 段 与 连续非 CJK 段，分别处理
+        for seg in re.findall(r"[一-鿿]+|[^一-鿿]+", chunk):
+            seg = seg.strip()
+            if len(seg) < 2:
+                continue
+            if re.fullmatch(r"[一-鿿]+", seg):
+                # CJK 片段：2~4 字滑窗
+                for n in (2, 3, 4):
+                    for i in range(len(seg) - n + 1):
+                        tokens.add(seg[i : i + n])
+            else:
+                # 拉丁/数字片段：整词小写
+                tokens.add(seg.lower())
+    return tokens
+
+
+def _score_policy(p: Any, tokens: set[str]) -> int:
+    """按 token 与政策标题/标签/正文的重叠打分（关键词检索用）。
+
+    权重随 token 长度递增：长 token（如 4 字「高新技术」）更具体、权重更高，
+    以压制 n-gram 引入的 2 字噪声 token（如「有哪」「些补」）；正文统一弱权重
+    （+1）避免长文本噪声。仅读 p.title / p.tags / p.content_text，可用任意带
+    这三个属性的对象（含 types.SimpleNamespace）。
+    """
+    s = 0
+    title = p.title or ""
+    tags = p.tags or []
+    content = p.content_text or ""
+    for tok in tokens:
+        w = len(tok)  # 2~4，长 token 更具区分度
+        if tok in title:
+            s += w
+        if any(tok in (t or "") for t in tags):
+            s += w
+        if tok in content:
+            s += 1
+    return s
+
+
 async def _keyword_retrieve(
     db: AsyncSession, query: str, top_k: int
 ) -> list[Policy]:
@@ -377,26 +430,13 @@ async def _keyword_retrieve(
     result = await db.execute(stmt)
     all_policies = list(result.scalars().all())
 
-    tokens = {w for w in re.split(r"[\s，。、,.;:!?？]+", query) if len(w) >= 2}
-
-    def score(p: Policy) -> int:
-        s = 0
-        title = p.title or ""
-        tags = p.tags or []
-        content = p.content_text or ""
-        for tok in tokens:
-            if tok in title:
-                s += 5
-            if any(tok in (t or "") for t in tags):
-                s += 3
-            if tok in content:
-                s += 1
-        return s
-
-    scored = sorted(all_policies, key=score, reverse=True)
+    tokens = _tokenize_query(query)
+    # 预计算每条得分，避免排序与过滤各算一遍
+    with_score = [(_score_policy(p, tokens), p) for p in all_policies]
+    with_score.sort(key=lambda x: x[0], reverse=True)
     # 至少返回有得分的；全 0 时仍返回前 top_k 兜底
-    positive = [p for p in scored if score(p) > 0]
-    return (positive or scored)[:top_k]
+    positive = [p for s, p in with_score if s > 0]
+    return (positive or [p for _, p in with_score])[:top_k]
 
 
 def _policy_mentioned(pol: Policy, text: str) -> bool:
