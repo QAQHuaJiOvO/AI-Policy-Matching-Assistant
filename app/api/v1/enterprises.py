@@ -34,12 +34,15 @@ async def list_enterprises(
     page: int = Query(1, ge=1, description="页码，从 1 开始"),
     page_size: int = Query(20, ge=1, le=100, description="每页条数，1-100"),
     keyword: Optional[str] = Query(None, description="企业名称关键词（模糊匹配）"),
+    user_id: Optional[str] = Query(None, description="关联用户ID过滤"),
     db: AsyncSession = Depends(get_db),
 ):
-    """企业列表（分页 + 名称筛选，按创建时间倒序）"""
+    """企业列表（分页 + 名称筛选 + 用户过滤，按创建时间倒序）"""
     stmt = select(Enterprise)
     if keyword:
         stmt = stmt.where(Enterprise.name.contains(keyword))
+    if user_id:
+        stmt = stmt.where(Enterprise.user_id == user_id)
 
     # 总数
     count_stmt = select(func.count()).select_from(stmt.subquery())

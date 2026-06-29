@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.api.v1._sse import format_sse as _sse
 from app.core.database import async_session_factory
 from app.core.redis_client import (
     cache_json_get,
@@ -180,15 +181,6 @@ async def _run_match(
     finally:
         # sentinel：通知 SSE 流读取方结束
         await queue.put(None)
-
-
-def _sse(obj: dict) -> str:
-    """格式化一条 SSE 事件（data: <json>\\n\\n）
-
-    default=str：把 date 等 JSON 非原生类型（如 application_deadline）转成字符串，
-    与 Redis 侧 cache_json_set 的序列化方式保持一致。
-    """
-    return f"data: {json.dumps(obj, ensure_ascii=False, default=str)}\n\n"
 
 
 @router.get("/stream/{task_id}")

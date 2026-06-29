@@ -8,9 +8,10 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import END, StateGraph
@@ -452,3 +453,102 @@ async def run_agent(
     )
     result = await graph.ainvoke(state)
     return result
+
+
+def _split_text(text: str, max_len: int = 24) -> list[str]:
+    """把回复文本切成小段（打字机流式用）。
+
+    按句末标点（。！？；）切分并把标点留在段尾（换行/空格原样留在段内，
+    保证切片拼回 == 原文，打字机逐段累加无损）；超长段再按 max_len 硬切。
+    空文本返回空列表。
+    """
+    if not text:
+        return []
+    # lookbehind 在句末标点后切；不把 \n 当切分符，避免换行被单独切出后丢失
+    raw = re.split(r"(?<=[。！？；])", text)
+    out: list[str] = []
+    for seg in raw:
+        if not seg:  # 仅跳过空串，保留换行/空格
+            continue
+        while len(seg) > max_len:
+            out.append(seg[:max_len])
+            seg = seg[max_len:]
+        if seg:
+            out.append(seg)
+    return out
+
+
+async def run_agent_stream(
+    deps: AgentDeps,
+    user_id: str,
+    user_type: str,
+    session_id: str,
+    message: str,
+    prior_messages: Optional[list] = None,
+    target_policy_id: Optional[str] = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """流式执行一次对话，按阶段 yield SSE 事件 dict（供 /chat/stream 包成 SSE）。
+
+    阶段事件由 graph.astream(stream_mode="updates") 逐节点产出：
+    intent / extracted / policies / eligibility / profile_updated。
+    遍历结束后把最终 answer 切片逐段 yield answer_delta（打字机），再 yield done。
+    任意节点抛错则 yield error 并结束。
+
+    注意：answer 切片发生在整图跑完之后（拿到完整文本再切），非 token 级流式；
+    LLM 仍为同步调用，故 Mock 后端同样可流式、可测。
+    """
+    graph = build_agent_graph(deps)
+    state = _initial_state(
+        user_id, user_type, session_id, message, prior_messages, target_policy_id
+    )
+
+    final_state: dict[str, Any] = dict(state)
+    try:
+        async for chunk in graph.astream(state, stream_mode="updates"):
+            # chunk 形如 {node_name: {该节点 return 的 state 增量}}
+            for delta in chunk.values():
+                if not isinstance(delta, dict):
+                    continue
+                final_state.update(delta)
+                if "intent" in delta:
+                    yield {
+                        "type": "intent",
+                        "intent": delta.get("intent", ""),
+                        "confidence": delta.get("intent_confidence", 0.0),
+                    }
+                if delta.get("extracted_info"):
+                    yield {"type": "extracted", "info": delta["extracted_info"]}
+                if delta.get("matched_policies"):
+                    yield {"type": "policies", "items": delta["matched_policies"]}
+                if delta.get("eligibility_result"):
+                    yield {"type": "eligibility", "result": delta["eligibility_result"]}
+                if "profile_updated" in delta:
+                    yield {
+                        "type": "profile_updated",
+                        "updated": bool(delta.get("profile_updated")),
+                    }
+    except Exception as e:
+        logger.exception("Agent 流式执行失败")
+        yield {"type": "error", "error": f"Agent 处理失败: {e}"}
+        return
+
+    answer = final_state.get("answer", "") or "（无回复）"
+    for piece in _split_text(answer):
+        yield {"type": "answer_delta", "content": piece}
+
+    yield {
+        "type": "done",
+        "result": {
+            "session_id": session_id,
+            "user_id": user_id or None,
+            "user_type": user_type,
+            "intent": final_state.get("intent", ""),
+            "answer": answer,
+            "matched_policies": final_state.get("matched_policies", []),
+            "profile_updated": final_state.get("profile_updated", False),
+            "extracted_info": final_state.get("extracted_info", {}),
+            "followup_questions": final_state.get("followup_questions", []),
+            "eligibility_result": final_state.get("eligibility_result", {}),
+            "used_llm_backend": deps.llm.backend_name,
+        },
+    }

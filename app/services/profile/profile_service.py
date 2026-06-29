@@ -131,16 +131,7 @@ class ProfileService:
         completeness = completeness_calculator.calculate("enterprise", enterprise.__dict__)
         user.profile_completeness = completeness
 
-        # 5. 向量化
-        try:
-            summary = self.vectorizer._build_enterprise_summary(enterprise)
-            vec_id = await self.vectorizer.vectorize_enterprise(enterprise, ent_id)
-            enterprise.summary_text = summary
-            enterprise.vector_id = vec_id
-        except Exception as e:
-            logger.warning("企业向量化失败: %s", e)
-
-        # 6. 生成建议
+        # 5. 生成建议（向量化在用户保存画像时触发）
         details = completeness_calculator.get_dimension_details("enterprise", enterprise.__dict__)
         for d in details:
             if d["score"] < d["weight"] and d["missing_fields"]:
@@ -231,14 +222,7 @@ class ProfileService:
         completeness = completeness_calculator.calculate("individual", individual.__dict__)
         user.profile_completeness = completeness
 
-        # 向量化
-        try:
-            summary = self.vectorizer._build_individual_summary(individual)
-            vec_id = await self.vectorizer.vectorize_individual(individual, ind_id)
-            individual.summary_text = summary
-            individual.vector_id = vec_id
-        except Exception as e:
-            logger.warning("个人向量化失败: %s", e)
+        # 向量化在用户保存画像时触发（update），创建时不调
 
         await self.db.flush()
 

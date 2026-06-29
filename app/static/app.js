@@ -191,6 +191,7 @@ function app() {
       { key: 'policies', label: '政策库' },
       { key: 'chat', label: '智能助手' },
       { key: 'overview', label: '数据概况' },
+      { key: 'profile', label: '个人主页' },
     ],
     tab: 'match',
 
@@ -238,6 +239,17 @@ function app() {
     authModal: { open: false, mode: 'login', account: '', password: '', name: '', userType: 'individual', loading: false },
     anonHint: { shown: false },
 
+    // ---- 个人主页 ----
+    profilePage: {
+      loading: false, saving: false,
+      completeness: 0,
+      profiles: [],         // 画像列表（企业或个人）
+      activeProfile: null,  // 当前选中画像
+      editing: false,
+      editForm: {},          // 编辑表单
+      user: null,            // /auth/me 完整数据
+    },
+
     // ============================================================
     // 生命周期
     // ============================================================
@@ -253,6 +265,7 @@ function app() {
       this.tab = key;
       if (key === 'policies' && !this.policies.items.length) this.loadPolicies();
       if (key === 'overview') this.loadOverview();
+      if (key === 'profile' && this.auth.loggedIn) this.loadProfilePage();
       // 匿名引导：首次进匹配/对话 tab 提示「登录后更精准」（每会话一次）
       if ((key === 'match' || key === 'chat') && !this.auth.loggedIn && !sessionStorage.getItem('anon_hint_shown')) {
         sessionStorage.setItem('anon_hint_shown', '1');
@@ -554,37 +567,101 @@ function app() {
       this.chat.messages.push({ role: 'user', content: text });
       this.loading.chat = true;
       this.$nextTick(() => this.scrollChat());
+
+      // 构建 body：必须在 push 占位气泡之前取匿名历史，否则历史会带上本轮 user/占位
+      const body = { message: text };
+      if (this.auth.loggedIn) {
+        // 登录态：带 user_id 落库 + 读历史存储
+        body.user_id = this.auth.userId;
+        body.user_type = this.auth.userType || 'individual';
+        if (this.chat.sessionId) body.session_id = this.chat.sessionId;
+      } else {
+        // 匿名：不落库，前端历史维持多轮上下文
+        body.user_type = this.form.user_type === 'enterprise' ? 'enterprise' : 'individual';
+        body.history = this._anonChatHistory();
+      }
+      if (this.chat.pendingPolicyId) {
+        body.policy_id = this.chat.pendingPolicyId;
+        this.chat.pendingPolicyId = '';  // 用完即清，不污染后续手打消息
+      }
+
+      // 占位 assistant 气泡：流式事件往里追加（content 打字机、policies/intent 分阶段）
+      const placeholder = { role: 'assistant', content: '', intent: '', followups: [], policies: [], streaming: true };
+      this.chat.messages.push(placeholder);
       try {
-        const body = { message: text };
-        if (this.auth.loggedIn) {
-          // 登录态：带 user_id 落库 + 读历史存储
-          body.user_id = this.auth.userId;
-          body.user_type = this.auth.userType || 'individual';
-          if (this.chat.sessionId) body.session_id = this.chat.sessionId;
-        } else {
-          // 匿名：不落库，前端历史维持多轮上下文
-          body.user_type = this.form.user_type === 'enterprise' ? 'enterprise' : 'individual';
-          body.history = this._anonChatHistory();
-        }
-        if (this.chat.pendingPolicyId) {
-          body.policy_id = this.chat.pendingPolicyId;
-          this.chat.pendingPolicyId = '';  // 用完即清，不污染后续手打消息
-        }
-        const res = await api('/chat', { method: 'POST', body });
-        this.chat.sessionId = res.session_id;
-        this.chat.messages.push({
-          role: 'assistant',
-          content: res.answer || '(无回复)',
-          intent: res.intent || '',
-          followups: res.followup_questions || [],
-          policies: res.matched_policies || [],
-        });
-        if (!this.auth.loggedIn) this._cacheAnonChat();
+        await this._streamChat(body, placeholder);
       } catch (e) {
-        this.chat.messages.push({ role: 'assistant', content: '⚠ 对话失败：' + e.message });
+        placeholder.content = (placeholder.content || '') + '\n⚠ 对话失败：' + e.message;
       } finally {
+        placeholder.streaming = false;
         this.loading.chat = false;
         this.$nextTick(() => this.scrollChat());
+      }
+    },
+
+    /** 对话流式：fetch POST /chat/stream，读 ReadableStream 解析 SSE 事件 */
+    async _streamChat(body, placeholder) {
+      const headers = { 'Content-Type': 'application/json' };
+      const access = localStorage.getItem('access_token');
+      if (access) headers['Authorization'] = 'Bearer ' + access;
+      const res = await fetch(API + '/chat/stream', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        let detail = res.statusText;
+        try { detail = formatDetail((await res.json()).detail) || res.statusText; } catch (_) { /* 非 JSON 错误体 */ }
+        throw new Error(`${res.status} ${detail}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        // SSE 事件以空行（\n\n）分隔
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) !== -1) {
+          const raw = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          // 拼接 data: 行（本端点每事件单行 data）
+          const dataStr = raw.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('');
+          if (!dataStr) continue;
+          let msg;
+          try { msg = JSON.parse(dataStr); } catch (_) { continue; }
+          this._applyStreamEvent(msg, placeholder);
+          if (msg.type === 'done' || msg.type === 'error' || msg.type === 'close') return;
+        }
+      }
+    },
+
+    /** 把一条 SSE 事件应用到占位气泡（分阶段渲染） */
+    _applyStreamEvent(msg, placeholder) {
+      switch (msg.type) {
+        case 'intent':
+          placeholder.intent = msg.intent || '';
+          break;
+        case 'policies':
+          placeholder.policies = msg.items || [];
+          break;
+        case 'answer_delta':
+          placeholder.content += msg.content || '';
+          this.$nextTick(() => this.scrollChat());
+          break;
+        case 'done':
+          placeholder.intent = (msg.result && msg.result.intent) || placeholder.intent;
+          placeholder.content = (msg.result && msg.result.answer) || placeholder.content;
+          placeholder.policies = (msg.result && msg.result.matched_policies) || placeholder.policies;
+          placeholder.followups = (msg.result && msg.result.followup_questions) || [];
+          this.chat.sessionId = (msg.result && msg.result.session_id) || this.chat.sessionId;
+          if (!this.auth.loggedIn) this._cacheAnonChat();
+          break;
+        case 'error':
+          placeholder.content = (placeholder.content || '') + '\n⚠ ' + (msg.error || '对话失败');
+          break;
+        // extracted / eligibility / profile_updated / close：无需单独渲染（落 done.result）
       }
     },
 
@@ -662,6 +739,153 @@ function app() {
       this.toast('已登出', 'success');
     },
 
+    // ============================================================
+    // 个人主页（加载/编辑画像）
+    // ============================================================
+    async loadProfilePage() {
+      if (!this.auth.loggedIn) return;
+      this.profilePage.loading = true;
+      this.profilePage.editing = false;
+      try {
+        // 并行请求：用户信息 + 完整度 + 画像列表
+        const [userRes, compRes, profRes] = await Promise.all([
+          api('/auth/me'),
+          api('/profile/completeness?user_id=' + encodeURIComponent(this.auth.userId)).catch(() => ({ completeness: 0 })),
+          this._loadProfileList(),
+        ]);
+        this.profilePage.user = userRes;
+        this.profilePage.completeness = compRes.completeness || 0;
+        this.profilePage.profiles = profRes.items || [];
+        this.profilePage.activeProfile = profRes.items?.[0] || null;
+      } catch (e) {
+        this.toast('加载个人资料失败：' + e.message, 'error');
+      } finally {
+        this.profilePage.loading = false;
+      }
+    },
+
+    /** 仅刷新画像数据（不显示 loading），供创建后直接编辑用 */
+    async _loadProfileData() {
+      try {
+        const [compRes, profRes] = await Promise.all([
+          api('/profile/completeness?user_id=' + encodeURIComponent(this.auth.userId)).catch(() => ({ completeness: 0 })),
+          this._loadProfileList(),
+        ]);
+        this.profilePage.completeness = compRes.completeness || 0;
+        this.profilePage.profiles = profRes.items || [];
+        this.profilePage.activeProfile = profRes.items?.[0] || null;
+      } catch (e) {
+        this.toast('加载画像失败：' + e.message, 'error');
+      }
+    },
+
+    /** 根据用户类型加载画像列表 */
+    async _loadProfileList() {
+      const userType = this.auth.userType || 'individual';
+      const endpoint = userType === 'enterprise' ? '/enterprises' : '/individuals';
+      return api(endpoint + '?user_id=' + encodeURIComponent(this.auth.userId) + '&page_size=5');
+    },
+
+    selectProfile(index) {
+      this.profilePage.activeProfile = this.profilePage.profiles[index] || null;
+      this.profilePage.editing = false;
+    },
+
+    startEdit() {
+      const p = this.profilePage.activeProfile;
+      if (!p) return;
+      // 拷贝当前画像到编辑表单，null → 空字符串
+      const form = {};
+      for (const [k, v] of Object.entries(p)) {
+        form[k] = (v === null || v === undefined) ? '' : v;
+      }
+      // 数组字段 → 逗号分隔字符串（方便 input 编辑）
+      if (Array.isArray(form.qualifications)) form.qualifications_str = form.qualifications.join(', ');
+      if (Array.isArray(form.special_identities)) form.special_identities_str = form.special_identities.join(', ');
+      if (Array.isArray(form.professional_titles)) form.professional_titles_str = form.professional_titles.join(', ');
+      if (Array.isArray(form.skill_certificates)) form.skill_certificates_str = form.skill_certificates.join(', ');
+      this.profilePage.editForm = form;
+      this.profilePage.editing = true;
+    },
+
+    cancelEdit() {
+      this.profilePage.editing = false;
+      this.profilePage.editForm = {};
+    },
+
+    async saveProfile() {
+      const p = this.profilePage.activeProfile;
+      if (!p) return;
+      const f = this.profilePage.editForm;
+      this.profilePage.saving = true;
+      try {
+        // 构建更新 body（仅含可编辑字段）
+        const body = {};
+        const userType = this.auth.userType || 'individual';
+        if (userType === 'enterprise') {
+          // EnterpriseUpdateRequest 字段
+          if (f.revenue_estimate != null && f.revenue_estimate !== '') body.revenue_estimate = f.revenue_estimate;
+          if (f.employee_count != null && f.employee_count !== '') body.employee_count = Number(f.employee_count);
+          if (f.scale_level) body.scale_level = f.scale_level;
+          if (f.qualifications_str) body.qualifications = f.qualifications_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+          if (f.invention_patents != null && f.invention_patents !== '') body.invention_patents = Number(f.invention_patents);
+          if (f.rd_ratio) body.rd_ratio = f.rd_ratio;
+          if (f.business_scope_detail) body.business_scope_detail = f.business_scope_detail;
+          await api('/enterprises/' + encodeURIComponent(p.enterprise_id), { method: 'PUT', body });
+        } else {
+          // IndividualUpdateRequest 字段（IndividualCreateRequest 的全部可选字段）
+          if (f.name) body.name = f.name;
+          if (f.gender) body.gender = f.gender;
+          if (f.age != null && f.age !== '') body.age = Number(f.age);
+          if (f.hukou_region_code) body.hukou_region_code = f.hukou_region_code;
+          if (f.current_region_code) body.current_region_code = f.current_region_code;
+          if (f.education) body.education = f.education;
+          if (f.employment_status) body.employment_status = f.employment_status;
+          if (f.monthly_income != null && f.monthly_income !== '') body.monthly_income = Number(f.monthly_income);
+          if (f.annual_income != null && f.annual_income !== '') body.annual_income = Number(f.annual_income);
+          if (f.social_security_years != null && f.social_security_years !== '') body.social_security_years = Number(f.social_security_years);
+          if (f.marital_status) body.marital_status = f.marital_status;
+          if (f.housing_type) body.housing_type = f.housing_type;
+          if (f.has_house_in_city) body.has_house_in_city = true;
+          if (f.special_identities_str) body.special_identities = f.special_identities_str.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+          if (f.has_children) body.has_children = true;
+          await api('/individuals/' + encodeURIComponent(p.individual_id), { method: 'PUT', body });
+        }
+        this.toast('画像已保存', 'success');
+        this.profilePage.editing = false;
+        // 刷新画像数据
+        await this.loadProfilePage();
+      } catch (e) {
+        this.toast('保存失败：' + e.message, 'error');
+      } finally {
+        this.profilePage.saving = false;
+      }
+    },
+
+    async createProfile() {
+      const userType = this.auth.userType || 'individual';
+      this.profilePage.loading = true;
+      try {
+        const body = { name: this.auth.name || '' };
+        let created;
+        if (userType === 'enterprise') {
+          created = await api('/enterprises', { method: 'POST', body });
+        } else {
+          created = await api('/individuals', { method: 'POST', body });
+        }
+        // 直接用返回数据，跳过二次请求
+        this.profilePage.profiles = [created];
+        this.profilePage.activeProfile = created;
+        this.profilePage.loading = false;
+        this.startEdit();
+        this.toast('画像已创建，请完善信息', 'success');
+      } catch (e) {
+        console.error('createProfile error', e);
+        this.toast('创建失败：' + e.message, 'error');
+        this.profilePage.loading = false;
+      }
+    },
+
     /** 登录后把 sessionStorage 的匿名匹配结果 + 对话迁移归档到当前用户 */
     async importAnonymous() {
       const matchRaw = sessionStorage.getItem('anon_match');
@@ -724,6 +948,11 @@ function app() {
       const id = Date.now() + Math.random();
       this.toasts.push({ id, msg, type });
       setTimeout(() => { this.toasts = this.toasts.filter(t => t.id !== id); }, 3500);
+    },
+
+    /** 安全 join：数组不存在或为空时返回 fallback（Alpine 不支持 ?. 语法） */
+    safeJoin(arr, sep) {
+      return (arr && arr.length) ? arr.join(sep) : '—';
     },
   };
 }

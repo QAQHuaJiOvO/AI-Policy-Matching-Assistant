@@ -65,16 +65,22 @@
         <div class="flex items-center gap-2 text-xs">
           <span class="hidden lg:inline px-2 py-1 rounded-md bg-white/10" x-text="'LLM·' + (backends.llm || '—')"></span>
           <span class="hidden lg:inline px-2 py-1 rounded-md bg-white/10" x-text="'向量·' + (backends.vector_store || '—')"></span>
+          <!-- 头像按钮 -->
           <template x-if="!auth.loggedIn">
-            <div class="flex items-center gap-1">
-              <button @click="openAuthModal('login')" class="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-sm">登录</button>
-              <button @click="openAuthModal('register')" class="px-3 py-1.5 rounded-md bg-white text-gov-700 font-medium text-sm hover:bg-gov-50">注册</button>
-            </div>
+            <button @click="openAuthModal('login')" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="点击登录">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </button>
           </template>
           <template x-if="auth.loggedIn">
             <div class="flex items-center gap-2">
-              <span class="px-2 py-1 rounded-md bg-white/15 text-sm" x-text="(auth.userType === 'enterprise' ? '🏢 ' : '👤 ') + auth.name"></span>
-              <button @click="doLogout()" class="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-sm">登出</button>
+              <button @click="switchTab('profile')" class="w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-sm font-bold transition" :title="auth.name + ' — 个人主页'">
+                <span x-text="auth.name ? auth.name.charAt(0).toUpperCase() : '?'"></span>
+              </button>
+              <!-- 桌面端显示用户名+登出 -->
+              <div class="hidden lg:flex items-center gap-1">
+                <span class="text-sm text-white/80" x-text="auth.name"></span>
+                <button @click="doLogout()" class="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-xs transition">登出</button>
+              </div>
             </div>
           </template>
         </div>
@@ -519,6 +525,269 @@
         </div>
         <p class="mt-3 text-xs text-slate-400">后端通过环境变量 <code>*_BACKEND</code> 切换；无 API Key 时自动降级 Mock。</p>
       </div>
+    </section>
+
+    <!-- ===================================================== -->
+    <!-- 视图五：个人主页                                        -->
+    <!-- ===================================================== -->
+    <section x-show="tab === 'profile'" x-transition.opacity class="space-y-5">
+
+      <!-- 未登录引导 -->
+      <template x-if="!auth.loggedIn">
+        <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-12 text-center">
+          <div class="text-5xl mb-3">🔒</div>
+          <p class="text-slate-500 mb-4">请先登录以查看个人主页</p>
+          <button @click="openAuthModal('login')" class="px-6 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium transition">去登录</button>
+        </div>
+      </template>
+
+      <!-- 已登录内容 -->
+      <template x-if="auth.loggedIn">
+        <div class="space-y-5">
+
+          <!-- 加载中 -->
+          <div x-show="profilePage.loading" class="bg-white rounded-2xl ring-1 ring-slate-200 p-12 text-center">
+            <div class="inline-block w-10 h-10 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin"></div>
+            <p class="mt-3 text-slate-500 text-sm">加载个人资料…</p>
+          </div>
+
+          <!-- 内容区（x-if 确保子元素表达式不提前求值） -->
+          <template x-if="profilePage.user">
+          <div class="space-y-5">
+
+            <!-- 区块A：账户信息卡片 -->
+            <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-6">
+              <div class="flex items-center gap-5">
+                <!-- 大头像 -->
+                <div class="w-16 h-16 rounded-full bg-gradient-to-br from-gov-500 to-gov-700 flex items-center justify-center text-white text-2xl font-bold shadow-md shrink-0">
+                  <span x-text="profilePage.user.name ? profilePage.user.name.charAt(0).toUpperCase() : '?'"></span>
+                </div>
+                <div class="flex-1 min-w-0">
+                  <h2 class="text-lg font-bold text-slate-800 truncate" x-text="profilePage.user.name || '(未命名)'"></h2>
+                  <div class="flex flex-wrap items-center gap-2 mt-1 text-sm text-slate-500">
+                    <span class="px-2 py-0.5 rounded-md text-xs font-medium"
+                      :class="profilePage.user.user_type === 'enterprise' ? 'bg-gov-50 text-gov-700' : 'bg-amber-50 text-amber-700'"
+                      x-text="profilePage.user.user_type === 'enterprise' ? '🏢 企业用户' : '👤 个人用户'"></span>
+                    <span x-show="profilePage.user.phone" x-text="'📱 ' + profilePage.user.phone"></span>
+                    <span x-show="profilePage.user.email" x-text="'📧 ' + profilePage.user.email"></span>
+                  </div>
+                </div>
+                <!-- 画像完整度 -->
+                <div class="text-center shrink-0 hidden sm:block">
+                  <div class="w-16 h-16 rounded-full border-4 flex items-center justify-center text-lg font-bold"
+                    :class="profilePage.completeness >= 80 ? 'border-emerald-400 text-emerald-600' : profilePage.completeness >= 50 ? 'border-amber-400 text-amber-600' : 'border-red-300 text-red-500'"
+                    :style="'background: conic-gradient(' + (profilePage.completeness >= 80 ? '#059669' : profilePage.completeness >= 50 ? '#d97706' : '#ef4444') + ' ' + profilePage.completeness + '%, #e2e8f0 0)'">
+                    <span x-text="profilePage.completeness + '%'"></span>
+                  </div>
+                  <p class="text-xs text-slate-400 mt-1">完整度</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 区块B：画像数据 -->
+            <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-6">
+              <div class="flex items-center justify-between mb-4">
+                <h3 class="text-base font-bold flex items-center gap-2">
+                  <span class="w-1.5 h-5 rounded bg-gov-600"></span>
+                  <span x-text="profilePage.user.user_type === 'enterprise' ? '企业画像' : '个人画像'"></span>
+                </h3>
+                <template x-if="!profilePage.editing && profilePage.activeProfile">
+                  <button @click="startEdit()" class="px-3 py-1.5 rounded-lg bg-gov-50 text-gov-700 text-sm font-medium hover:bg-gov-100 transition">✏️ 编辑</button>
+                </template>
+                <template x-if="profilePage.editing">
+                  <div class="flex gap-2">
+                    <button @click="cancelEdit()" class="px-3 py-1.5 rounded-lg ring-1 ring-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition">取消</button>
+                    <button @click="saveProfile()" :disabled="profilePage.saving" class="px-3 py-1.5 rounded-lg bg-gov-600 text-white text-sm font-medium hover:bg-gov-700 disabled:opacity-50 transition">
+                      <span x-show="!profilePage.saving">💾 保存</span>
+                      <span x-show="profilePage.saving">保存中…</span>
+                    </button>
+                  </div>
+                </template>
+              </div>
+
+              <!-- 多画像列表 -->
+              <template x-if="profilePage.profiles.length > 1">
+                <div class="mb-4 flex flex-wrap gap-2">
+                  <template x-for="(p, i) in profilePage.profiles" :key="p.enterprise_id || p.individual_id">
+                    <button @click="selectProfile(i)"
+                      :class="profilePage.activeProfile === p ? 'ring-gov-500 bg-gov-50' : 'ring-slate-200 hover:bg-slate-50'"
+                      class="px-3 py-1.5 rounded-lg ring-1 text-sm transition"
+                      x-text="p.name || ('画像 #' + (i+1))"></button>
+                  </template>
+                </div>
+              </template>
+
+              <!-- 无画像 -->
+              <template x-if="!profilePage.activeProfile">
+                <div class="text-center py-8">
+                  <div class="text-4xl mb-2">📝</div>
+                  <p class="text-slate-500 mb-4">暂无画像数据，创建画像以获得更精准的政策匹配</p>
+                  <button @click="createProfile()" class="px-5 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium transition">创建画像</button>
+                </div>
+              </template>
+
+              <!-- 企业画像（只读/编辑） -->
+              <template x-if="profilePage.activeProfile && profilePage.user.user_type === 'enterprise'">
+                <div>
+                  <!-- 只读 -->
+                  <div x-show="!profilePage.editing" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+                    <div><span class="text-slate-400">企业名称</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.name || '—'"></p></div>
+                    <div><span class="text-slate-400">信用代码</span><p class="font-medium text-slate-800 mt-0.5 font-mono text-xs" x-text="profilePage.activeProfile.credit_code || '—'"></p></div>
+                    <div><span class="text-slate-400">法人代表</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.legal_rep || '—'"></p></div>
+                    <div><span class="text-slate-400">注册资本</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.reg_capital ? (profilePage.activeProfile.reg_capital / 10000) + ' 万元' : '—'"></p></div>
+                    <div><span class="text-slate-400">成立日期</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.establish_date || '—'"></p></div>
+                    <div><span class="text-slate-400">经营年限</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.operating_years != null ? profilePage.activeProfile.operating_years + ' 年' : '—'"></p></div>
+                    <div><span class="text-slate-400">注册地址</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.reg_address || '—'"></p></div>
+                    <div><span class="text-slate-400">行业</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.industry_name || profilePage.activeProfile.industry_code || '—'"></p></div>
+                    <div><span class="text-slate-400">行业标签</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.industry_tags, ', ')"></p></div>
+                    <div><span class="text-slate-400">营收区间</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.revenue_estimate || '—'"></p></div>
+                    <div><span class="text-slate-400">员工人数</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.employee_count != null ? profilePage.activeProfile.employee_count + ' 人' : '—'"></p></div>
+                    <div><span class="text-slate-400">企业规模</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.scale_level || '—'"></p></div>
+                    <div><span class="text-slate-400">资质认定</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.qualifications, ', ')"></p></div>
+                    <div><span class="text-slate-400">发明专利</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.invention_patents != null ? profilePage.activeProfile.invention_patents + ' 件' : '—'"></p></div>
+                    <div><span class="text-slate-400">研发占比</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.rd_ratio || '—'"></p></div>
+                    <div><span class="text-slate-400">经营范围</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.business_scope_detail || '—'"></p></div>
+                  </div>
+                  <!-- 编辑模式 -->
+                  <div x-show="profilePage.editing" class="space-y-3 max-w-2xl">
+                    <p class="text-xs text-slate-400">以下为补充信息（工商同步字段不可修改）</p>
+                    <div class="field"><label>营收区间</label>
+                      <select x-model="profilePage.editForm.revenue_estimate">
+                        <option value="">不填</option>
+                        <template x-for="o in revenueOptions" :key="o"><option :value="o" x-text="o"></option></template>
+                      </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>员工人数</label><input type="number" x-model="profilePage.editForm.employee_count"></div>
+                      <div class="field"><label>企业规模</label>
+                        <select x-model="profilePage.editForm.scale_level">
+                          <option value="">不填</option>
+                          <template x-for="o in scaleOptions" :key="o"><option :value="o" x-text="o"></option></template>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="field"><label>资质认定</label><input x-model="profilePage.editForm.qualifications_str" placeholder="逗号分隔：高新技术企业"></div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>发明专利数</label><input type="number" x-model="profilePage.editForm.invention_patents"></div>
+                      <div class="field"><label>研发占比</label><input x-model="profilePage.editForm.rd_ratio" placeholder="5-8%"></div>
+                    </div>
+                    <div class="field"><label>经营范围补充</label><input x-model="profilePage.editForm.business_scope_detail"></div>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 个人画像（只读/编辑） -->
+              <template x-if="profilePage.activeProfile && profilePage.user.user_type === 'individual'">
+                <div>
+                  <!-- 只读 -->
+                  <div x-show="!profilePage.editing" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+                    <div><span class="text-slate-400">姓名</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.name || '—'"></p></div>
+                    <div><span class="text-slate-400">性别</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.gender || '—'"></p></div>
+                    <div><span class="text-slate-400">年龄</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.age != null ? profilePage.activeProfile.age + ' 岁' : '—'"></p></div>
+                    <div><span class="text-slate-400">户籍</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.hukou_region_name || '—'"></p></div>
+                    <div><span class="text-slate-400">现居地</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.current_region_name || '—'"></p></div>
+                    <div><span class="text-slate-400">学历</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.education || '—'"></p></div>
+                    <div><span class="text-slate-400">毕业院校</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.graduation_school || '—'"></p></div>
+                    <div><span class="text-slate-400">专业</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.major || '—'"></p></div>
+                    <div><span class="text-slate-400">就业状态</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.employment_status || '—'"></p></div>
+                    <div><span class="text-slate-400">工作单位</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.employer_name || '—'"></p></div>
+                    <div><span class="text-slate-400">月收入</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.monthly_income != null ? profilePage.activeProfile.monthly_income + ' 元' : '—'"></p></div>
+                    <div><span class="text-slate-400">年收入</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.annual_income != null ? profilePage.activeProfile.annual_income + ' 元' : '—'"></p></div>
+                    <div><span class="text-slate-400">社保年限</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.social_security_years != null ? profilePage.activeProfile.social_security_years + ' 年' : '—'"></p></div>
+                    <div><span class="text-slate-400">婚姻状况</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.marital_status || '—'"></p></div>
+                    <div><span class="text-slate-400">住房类型</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.housing_type || '—'"></p></div>
+                    <div><span class="text-slate-400">本市有自有住房</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.has_house_in_city ? '是' : '否'"></p></div>
+                    <div><span class="text-slate-400">特殊身份</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.special_identities, ', ')"></p></div>
+                    <div><span class="text-slate-400">职称/技能证书</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.professional_titles, ', ')"></p></div>
+                  </div>
+                  <!-- 编辑模式 -->
+                  <div x-show="profilePage.editing" class="space-y-4 max-w-2xl">
+                    <!-- 基本信息 -->
+                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">基本信息</p>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>姓名</label><input x-model="profilePage.editForm.name"></div>
+                      <div class="field"><label>性别</label>
+                        <select x-model="profilePage.editForm.gender"><option value="">不填</option>
+                          <template x-for="o in genderOptions" :key="o"><option :value="o" x-text="o"></option></template>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>年龄</label><input type="number" x-model="profilePage.editForm.age"></div>
+                      <div class="field"><label>学历</label>
+                        <select x-model="profilePage.editForm.education"><option value="">不填</option>
+                          <template x-for="o in educationOptions" :key="o"><option :value="o" x-text="o"></option></template>
+                        </select>
+                      </div>
+                    </div>
+                    <!-- 地区 -->
+                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">地区信息</p>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>户籍（市）</label>
+                        <select x-model="profilePage.editForm.hukou_region_code"><option value="">不填</option>
+                          <template x-for="c in cityOptions" :key="c.code"><option :value="c.code" x-text="c.name"></option></template>
+                        </select>
+                      </div>
+                      <div class="field"><label>现居地（市）</label>
+                        <select x-model="profilePage.editForm.current_region_code"><option value="">不填</option>
+                          <template x-for="c in cityOptions" :key="c.code"><option :value="c.code" x-text="c.name"></option></template>
+                        </select>
+                      </div>
+                    </div>
+                    <!-- 就业 -->
+                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">就业信息</p>
+                    <div class="field"><label>就业状态</label>
+                      <select x-model="profilePage.editForm.employment_status"><option value="">不填</option>
+                        <template x-for="o in employmentOptions" :key="o.v"><option :value="o.v" x-text="o.l"></option></template>
+                      </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>月收入(元)</label><input type="number" x-model="profilePage.editForm.monthly_income"></div>
+                      <div class="field"><label>年收入(元)</label><input type="number" x-model="profilePage.editForm.annual_income"></div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div class="field"><label>社保年限</label><input type="number" x-model="profilePage.editForm.social_security_years"></div>
+                      <div class="field"><label>婚姻状况</label>
+                        <select x-model="profilePage.editForm.marital_status"><option value="">不填</option>
+                          <template x-for="o in maritalOptions" :key="o"><option :value="o" x-text="o"></option></template>
+                        </select>
+                      </div>
+                    </div>
+                    <!-- 住房 -->
+                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">住房信息</p>
+                    <div class="grid grid-cols-2 gap-3 items-end">
+                      <div class="field"><label>住房类型</label>
+                        <select x-model="profilePage.editForm.housing_type"><option value="">不填</option>
+                          <template x-for="o in housingOptions" :key="o.v"><option :value="o.v" x-text="o.l"></option></template>
+                        </select>
+                      </div>
+                      <label class="flex items-center gap-2 pb-2 text-sm">
+                        <input type="checkbox" x-model="profilePage.editForm.has_house_in_city" class="w-4 h-4 rounded accent-gov-600">
+                        <span>本市有自有住房</span>
+                      </label>
+                    </div>
+                    <!-- 其他 -->
+                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">其他信息</p>
+                    <div class="field"><label>特殊身份</label><input x-model="profilePage.editForm.special_identities_str" placeholder="逗号分隔：应届毕业生,退役军人"></div>
+                    <label class="flex items-center gap-2 text-sm">
+                      <input type="checkbox" x-model="profilePage.editForm.has_children" class="w-4 h-4 rounded accent-gov-600">
+                      <span>有子女</span>
+                    </label>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <!-- 区块C：快捷操作 -->
+            <div class="flex flex-wrap gap-3">
+              <button @click="switchTab('match')" class="px-4 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white text-sm font-medium transition">🔍 去匹配政策</button>
+              <button @click="switchTab('chat')" class="px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 text-sm font-medium hover:bg-slate-50 transition">💬 智能助手</button>
+              <button @click="doLogout()" class="px-4 py-2.5 rounded-xl ring-1 ring-red-200 text-red-500 text-sm font-medium hover:bg-red-50 transition">🚪 登出</button>
+            </div>
+          </div>
+          </template>
+        </div>
+      </template>
     </section>
 
   </main>

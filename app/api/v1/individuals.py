@@ -33,9 +33,10 @@ async def list_individuals(
     page: int = Query(1, ge=1, description="页码，从 1 开始"),
     page_size: int = Query(20, ge=1, le=100, description="每页条数，1-100"),
     keyword: Optional[str] = Query(None, description="姓名关键词（模糊匹配）"),
+    user_id: Optional[str] = Query(None, description="关联用户ID过滤"),
     db: AsyncSession = Depends(get_db),
 ):
-    """个人列表（分页 + 姓名筛选，按创建时间倒序）
+    """个人列表（分页 + 姓名筛选 + 用户过滤，按创建时间倒序）
 
     Individual.name 可空：传 keyword 时 name 为 NULL 的行会被自动排除
     （SQL NULL LIKE 结果非 true），即期望行为，无需额外判空。
@@ -43,6 +44,8 @@ async def list_individuals(
     stmt = select(Individual)
     if keyword:
         stmt = stmt.where(Individual.name.contains(keyword))
+    if user_id:
+        stmt = stmt.where(Individual.user_id == user_id)
 
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = (await db.execute(count_stmt)).scalar() or 0
