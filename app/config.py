@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     LLM_API_KEY: str = ""
     LLM_MODEL: str = "qwen-plus"
+    # Qwen3 思考模式（thinking）开关。默认 False（关）：思考会先输出 <think>...</think>，
+    # 拖慢响应且污染 JSON 解析（_parse_json 的 find("{") 会误命中 think 块内的花括号）。
+    # 设 True 显式开启。仅对 hybrid thinking 模型（如 qwen3.6-plus）生效。
+    LLM_ENABLE_THINKING: bool = False
     # 精细匹配调优（批次大小 + 并发 + 单批超时降级）
     # LLM_BATCH_SIZE：每批送 LLM 的政策条数。越小→单批输出 token 越少→单批越快，
     #   第一批结果越早冒出（边算边看体感）；2=实测首批 ~30-40s（5 条时 ~80s）。

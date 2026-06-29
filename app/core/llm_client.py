@@ -118,14 +118,24 @@ class OpenAICompatibleClient(LLMClient):
         """调用 LLM 返回 JSON
 
         先尝试带 response_format=json_object，不支持时降级为普通调用。
+        通过 settings.LLM_ENABLE_THINKING 控制 Qwen3 思考模式（默认关闭），
+        经 extra_body 透传 enable_thinking（非 OpenAI 标准参数，须走 extra_body）。
         """
+        # 共用基础参数；主调用 / 降级调用都基于它扩展，避免重复
+        base_kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            # enable_thinking 非 OpenAI 标准参数，必须经 extra_body 透传；
+            # 端点不认时会被忽略而非报错（_parse_json 另有 <think> 剥离兜底）
+            "extra_body": {"enable_thinking": settings.LLM_ENABLE_THINKING},
+        }
+
         try:
             response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
                 response_format={"type": "json_object"},
+                **base_kwargs,
             )
             content = response.choices[0].message.content
             return self._parse_json(content)
@@ -140,12 +150,8 @@ class OpenAICompatibleClient(LLMClient):
             ):
                 logger.warning("response_format 不支持，降级普通调用: %s", e)
                 try:
-                    response = await self.client.chat.completions.create(
-                        model=self.model,
-                        messages=messages,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                    )
+                    # 降级调用不带 response_format，但保留 thinking 控制等其余参数
+                    response = await self.client.chat.completions.create(**base_kwargs)
                     content = response.choices[0].message.content
                     return self._parse_json(content)
                 except Exception as e2:
@@ -156,8 +162,10 @@ class OpenAICompatibleClient(LLMClient):
 
     @staticmethod
     def _parse_json(content: str) -> dict[str, Any]:
-        """容错 JSON 解析"""
+        """容错 JSON 解析（含剥离 Qwen3 thinking 残留的 <think> 块）"""
         content = content.strip()
+        # 先剥离 <think>...</think>：必须在 find("{") 之前，否则 think 内花括号会污染解析
+        content = OpenAICompatibleClient._strip_thinking(content)
         # 尝试直接解析
         try:
             return json.loads(content)
@@ -182,6 +190,25 @@ class OpenAICompatibleClient(LLMClient):
                 pass
 
         raise LLMError(f"无法解析 LLM 输出为 JSON: {content[:200]}...")
+
+    @staticmethod
+    def _strip_thinking(content: str) -> str:
+        """剥离 Qwen3 思考过程的 <think>...</think> 残留。
+
+        覆盖三种形态（按序处理，避免互相干扰）：
+          1. 闭合块：<think>xxx</think>（含多个块）
+          2. 未闭合起始：<think>xxx … 到结尾（流式中断 / 截断）
+          3. 未闭合结尾：开头 … </think>（起始被截，少见但无害）
+
+        think 块内可能含 { } 等字符，故必须整段删除，而非依赖后续 find("{") 容错。
+        """
+        # 1) 闭合块：非贪婪 + DOTALL，逐块删除而非跨块误删
+        content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL)
+        # 2) 未闭合起始：<think> 到结尾（无对应 </think>）
+        content = re.sub(r"<think>.*$", "", content, flags=re.DOTALL)
+        # 3) 未闭合结尾：开头到 </think>（无对应 <think>）
+        content = re.sub(r"^.*</think>", "", content, flags=re.DOTALL)
+        return content.strip()
 
 
 class MockLLMClient(LLMClient):
