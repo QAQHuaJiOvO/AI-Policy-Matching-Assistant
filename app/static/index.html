@@ -5,20 +5,45 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>福建省政策匹配助手</title>
-  <meta name="description" content="面向企业和个人的 AI 政策匹配助手 —— 政策库浏览、画像智能匹配、对话问答。" />
+  <meta name="description" content="面向福建省企业和个人的政策检索、智能匹配与对话问答服务。" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="color-scheme" content="light" />
+  <meta property="og:title" content="福建省政策匹配助手" />
+  <meta property="og:description" content="政策检索 · 智能匹配 · 对话问答" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+
+  <!-- 西文显示字体 Sora（中国镜像，加载失败自动回落系统中文，不阻塞）-->
+  <link rel="preconnect" href="https://fonts.googleapis.cn" crossorigin />
+  <link rel="preconnect" href="https://fonts.gstatic.cn" crossorigin />
+  <link href="https://fonts.googleapis.cn/css2?family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Tailwind CSS（CDN，零构建） -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    // 自定义主题色（政务蓝 + 点缀青）
+    // 自定义主题：政务蓝全色阶 + 字体族 + 有色阴影
     tailwind.config = {
       theme: {
         extend: {
+          fontFamily: {
+            sans: ['"PingFang SC"', '"Microsoft YaHei"', '"Source Han Sans SC"', '"Noto Sans SC"', 'system-ui', 'sans-serif'],
+            display: ['Sora', '"PingFang SC"', '"Microsoft YaHei"', '"Noto Sans SC"', 'system-ui', 'sans-serif'],
+          },
           colors: {
             gov: {
-              50: '#eef6ff', 100: '#d9eaff', 200: '#bcd9ff',
-              500: '#1f6fe0', 600: '#155bbf', 700: '#0f4a9c', 900: '#0a2f66',
+              50: '#ecf5ff', 100: '#d4ecff', 200: '#b8d9ff', 300: '#84c0ff',
+              400: '#5aa6ff', 500: '#409eff', 600: '#2e7fe0', 700: '#2566b8',
+              800: '#21528f', 900: '#1f4270',
             },
+          },
+          boxShadow: {
+            'card': '0 1px 2px rgba(16,26,44,.04), 0 4px 12px -8px rgba(16,26,44,.10)',
+            'card-hover': '0 1px 3px rgba(16,26,44,.06), 0 12px 26px -14px rgba(16,26,44,.18)',
+            'pop': '0 18px 46px -18px rgba(10,47,102,.36), 0 8px 18px -12px rgba(10,47,102,.30)',
+            'accent': '0 8px 20px -10px rgba(21,91,191,.40)',
+          },
+          maxWidth: {
+            'shell': '1240px',
           },
         },
       },
@@ -31,67 +56,106 @@
   <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
 </head>
 
-<!-- x-cloak：Alpine 初始化前隐藏未渲染模板 -->
-<body class="bg-slate-50 text-slate-800 antialiased" x-data="app()" x-init="init()" x-cloak>
+<!-- x-cloak：Alpine 初始化前隐藏未渲染模板。落地到门户首页（tab='home'）。-->
+<body class="antialiased" x-data="app()" x-init="init(); tab = 'home'" x-cloak>
 
-  <!-- ============ 顶部导航 ============ -->
-  <header class="sticky top-0 z-30 bg-gradient-to-r from-gov-900 via-gov-700 to-gov-600 text-white shadow-lg">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6">
+  <!-- ============ 内联 SVG 图标集（display:none，<use> 引用） ============ -->
+  <svg style="display:none" aria-hidden="true">
+    <symbol id="i-building" viewBox="0 0 24 24"><path d="M6 21V4h8v17"/><path d="M14 21V9h4v12"/><path d="M4 21h16"/><path d="M8 8h1.6M8 12h1.6M8 16h1.6M10.6 8H12M10.6 12H12"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 6 13h4l-1 8 8-11h-4l1-7z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M7 4h10"/><path d="M7 20h10"/><path d="M8 4c0 4 4 4.8 4 8s-4 4-4 8"/><path d="M16 4c0 4-4 4.8-4 8s4 4 4 8"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4"/><rect x="9" y="13" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="18" rx="2"/><path d="M9 4.5a3 3 0 0 1 6 0"/><path d="M9 11h6M9 15h4"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9.5 18h5"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.8 10.6c.5.4.8 1 .8 1.7v.7h6v-.7c0-.7.3-1.3.8-1.7A6 6 0 0 0 12 3z"/></symbol>
+    <symbol id="i-bank" viewBox="0 0 24 24"><path d="M3 9 12 4l9 5"/><path d="M4 9h16"/><path d="M6 9v8M10 9v8M14 9v8M18 9v8"/><path d="M3 17h18"/><path d="M3 20h18"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16"/><path d="M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 21 19H3z"/><path d="M12 10v4"/><path d="M12 17v.2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5.5h16a1 1 0 0 1 1 1V15a1 1 0 0 1-1 1H10l-4 4v-4H4a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M13 3v5h5"/><path d="M9 13h6M9 17h4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.3 11 14.8 15.8 9.6"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3.5 7 12 13l8.5-6"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2 2 0 0 0-3-3L5 17z"/><path d="M14 6.5 17.5 10"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3"/><path d="M10 12H3"/><path d="M6 8l-3 4 3 4"/></symbol>
+    <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.4 2.4 0 1 1 3.3 2.2c-.7.4-1.1.8-1.1 1.7"/><path d="M12 16.6v.2"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><rect x="7" y="11" width="2.6" height="6"/><rect x="11.7" y="7.5" width="2.6" height="9.5"/><rect x="16.4" y="5" width="2.6" height="12"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8v.2"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+  </svg>
+
+  <!-- 跳到主内容（键盘无障碍） -->
+  <a href="#main" class="skip-link">跳到主内容</a>
+
+  <!-- ============ 门户顶栏 ============ -->
+  <header class="topbar sticky top-0 z-30">
+    <div class="max-w-shell mx-auto px-4 sm:px-6">
       <div class="flex items-center justify-between h-16">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-white/15 backdrop-blur flex items-center justify-center ring-1 ring-white/25">
-            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+        <!-- 站名（回首页） -->
+        <a @click="switchTab('home')" class="flex items-center gap-2.5 cursor-pointer shrink-0">
+          <div class="w-9 h-9 rounded-[11px] bg-gov-50 ring-1 ring-inset ring-gov-100 flex items-center justify-center">
+            <svg class="w-5 h-5 text-gov-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V5a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v16"/><path d="M3 21h18"/><path d="M9 21v-4h6v4"/><path d="M8 9h2M14 9h2M8 13h2M14 13h2"/></svg>
           </div>
-          <div>
-            <h1 class="text-lg font-bold leading-tight tracking-wide">福建省政策匹配助手</h1>
-            <p class="text-xs text-white/70">企业 / 个人 · 智能匹配 · 对话问答</p>
+          <div class="leading-tight">
+            <p class="text-[15px] font-bold text-slate-800">福建省政策匹配助手</p>
+            <p class="text-[11px] text-slate-400">政策检索 · 智能匹配 · 对话问答</p>
           </div>
-        </div>
+        </a>
 
-        <!-- 导航 Tab（桌面） -->
-        <nav class="hidden md:flex items-center gap-1">
-          <template x-for="t in tabs" :key="t.key">
-            <button @click="switchTab(t.key)"
-              :class="tab === t.key ? 'bg-white text-gov-700 shadow' : 'text-white/80 hover:bg-white/10'"
-              class="px-4 py-2 rounded-lg text-sm font-medium transition">
-              <span x-text="t.label"></span>
-            </button>
-          </template>
+        <!-- 桌面端 mega 菜单 -->
+        <nav class="hidden md:flex items-center gap-1" aria-label="主导航">
+          <button type="button" class="nav-item" :class="tab === 'home' ? 'is-active' : ''" @click="switchTab('home')"><svg class="icon"><use href="#i-home"/></svg>首页</button>
+
+          <div class="has-mega relative">
+            <span class="nav-item" :class="(tab === 'match' || tab === 'chat') ? 'is-active' : ''" tabindex="0">政策服务<svg class="icon" style="width:.8em;height:.8em"><use href="#i-chevron"/></svg></span>
+            <div class="mega-panel">
+              <button type="button" class="mega-link w-full" @click="switchTab('match')"><svg class="icon"><use href="#i-search"/></svg>政策匹配</button>
+              <button type="button" class="mega-link w-full" @click="switchTab('chat')"><svg class="icon"><use href="#i-chat"/></svg>智能助手</button>
+            </div>
+          </div>
+
+          <div class="has-mega relative">
+            <span class="nav-item" :class="(tab === 'policies' || tab === 'overview') ? 'is-active' : ''" tabindex="0">政策数据<svg class="icon" style="width:.8em;height:.8em"><use href="#i-chevron"/></svg></span>
+            <div class="mega-panel">
+              <button type="button" class="mega-link w-full" @click="switchTab('policies')"><svg class="icon"><use href="#i-doc"/></svg>政策库</button>
+              <button type="button" class="mega-link w-full" @click="switchTab('overview')"><svg class="icon"><use href="#i-database"/></svg>数据概况</button>
+            </div>
+          </div>
+
+          <button type="button" class="nav-item" :class="tab === 'profile' ? 'is-active' : ''" @click="switchTab('profile')"><svg class="icon"><use href="#i-user"/></svg>个人主页</button>
         </nav>
 
-        <!-- 后端状态徽标 + 鉴权入口 -->
+        <!-- 右侧：后端徽标 + 鉴权 -->
         <div class="flex items-center gap-2 text-xs">
-          <span class="hidden lg:inline px-2 py-1 rounded-md bg-white/10" x-text="'LLM·' + (backends.llm || '—')"></span>
-          <span class="hidden lg:inline px-2 py-1 rounded-md bg-white/10" x-text="'向量·' + (backends.vector_store || '—')"></span>
-          <!-- 头像按钮 -->
+          <span class="hidden xl:inline px-2 py-1 rounded-md bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200 tnum" x-text="'LLM·' + (backends.llm || '—')"></span>
           <template x-if="!auth.loggedIn">
-            <button @click="openAuthModal('login')" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="点击登录">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-            </button>
+            <button @click="openAuthModal('login')" class="px-3 py-1.5 rounded-md bg-gov-500 hover:bg-gov-600 text-white font-medium btn-press transition">登录 / 注册</button>
           </template>
           <template x-if="auth.loggedIn">
             <div class="flex items-center gap-2">
-              <button @click="switchTab('profile')" class="w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-sm font-bold transition" :title="auth.name + ' — 个人主页'">
+              <button @click="switchTab('profile')" class="w-8 h-8 rounded-full bg-gov-100 hover:bg-gov-200 ring-1 ring-inset ring-gov-200 text-gov-700 flex items-center justify-center text-[13px] font-bold btn-press transition" :title="auth.name + ' — 个人主页'">
                 <span x-text="auth.name ? auth.name.charAt(0).toUpperCase() : '?'"></span>
               </button>
-              <!-- 桌面端显示用户名+登出 -->
-              <div class="hidden lg:flex items-center gap-1">
-                <span class="text-sm text-white/80" x-text="auth.name"></span>
-                <button @click="doLogout()" class="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-xs transition">登出</button>
-              </div>
+              <button @click="doLogout()" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 btn-press transition"><svg class="icon"><use href="#i-logout"/></svg>登出</button>
             </div>
           </template>
         </div>
       </div>
 
-      <!-- 导航 Tab（移动） -->
-      <nav class="md:hidden flex items-center gap-1 pb-2 overflow-x-auto">
+      <!-- 移动端横向导航 -->
+      <nav class="md:hidden flex items-center gap-1 pb-2 overflow-x-auto" aria-label="主导航">
+        <button @click="switchTab('home')" :class="tab === 'home' ? 'bg-gov-50 text-gov-700' : 'text-slate-500 bg-slate-100'" class="shrink-0 px-3 py-1.5 rounded-md text-[13px] font-medium">首页</button>
         <template x-for="t in tabs" :key="t.key">
-          <button @click="switchTab(t.key)"
-            :class="tab === t.key ? 'bg-white text-gov-700' : 'text-white/80 bg-white/10'"
-            class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium">
+          <button @click="switchTab(t.key)" :class="tab === t.key ? 'bg-gov-50 text-gov-700' : 'text-slate-500 bg-slate-100'" class="shrink-0 px-3 py-1.5 rounded-md text-[13px] font-medium">
             <span x-text="t.label"></span>
           </button>
         </template>
@@ -99,30 +163,118 @@
     </div>
   </header>
 
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+  <main id="main" class="max-w-shell mx-auto px-4 sm:px-6 py-6">
 
     <!-- ===================================================== -->
-    <!-- 视图一：政策匹配（核心）                                -->
+    <!-- 视图零：门户首页                                        -->
+    <!-- ===================================================== -->
+    <section x-show="tab === 'home'" x-init="if(!policies.items.length) loadPolicies()" x-transition.opacity class="space-y-6">
+
+      <!-- Hero + 分类搜索 -->
+      <div class="surface p-6 sm:p-9">
+        <div class="max-w-3xl">
+          <h2 class="text-[26px] sm:text-[30px] font-bold text-slate-900 leading-tight">福建省政策智能匹配服务</h2>
+          <p class="mt-2 text-[15px] text-slate-500">面向企业和个人的政策检索、画像匹配与对话问答，覆盖福建省及国家级相关政策。</p>
+        </div>
+        <!-- 分类搜索条（接真实政策检索） -->
+        <div class="mt-6" x-data="{ q: '', cat: 'all' }">
+          <div class="cat-search">
+            <div class="cat-search-tabs">
+              <button type="button" class="cat-tab" :class="cat === 'all' ? 'is-active' : ''" @click="cat = 'all'">全部</button>
+              <button type="button" class="cat-tab" :class="cat === 'enterprise' ? 'is-active' : ''" @click="cat = 'enterprise'">企业</button>
+              <button type="button" class="cat-tab" :class="cat === 'individual' ? 'is-active' : ''" @click="cat = 'individual'">个人</button>
+            </div>
+            <input x-model="q" @keydown.enter="policyFilter.keyword = q; policyFilter.target_audience = (cat === 'all' ? '' : cat); resetPolicyPage(); switchTab('policies'); loadPolicies()" placeholder="输入政策关键词，如 高新技术企业、创业补贴、人才安居" />
+            <button type="button" @click="policyFilter.keyword = q; policyFilter.target_audience = (cat === 'all' ? '' : cat); resetPolicyPage(); switchTab('policies'); loadPolicies()"><svg class="icon"><use href="#i-search"/></svg>搜索</button>
+          </div>
+          <p class="mt-2 text-xs text-slate-400">可按关键词与受众检索政策库，点击结果查看详情。</p>
+        </div>
+      </div>
+
+      <!-- 精选政策（表格） -->
+      <div class="surface overflow-hidden">
+        <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200/70">
+          <h3 class="text-base font-bold text-slate-800">精选政策</h3>
+          <button type="button" @click="switchTab('policies')" class="text-[13px] font-medium text-gov-600 hover:text-gov-700 inline-flex items-center gap-1 btn-press transition">查看全部<svg class="icon"><use href="#i-arrow"/></svg></button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="data-table">
+            <thead>
+              <tr><th class="min-w-[280px]">政策标题</th><th>级别</th><th>受众</th><th>地区</th><th>受理部门</th></tr>
+            </thead>
+            <tbody>
+              <template x-for="p in policies.items.slice(0, 8)" :key="p.policy_id">
+                <tr class="row-clickable" @click="openPolicy(p.policy_id)">
+                  <td class="font-medium text-gov-700"><span class="line-clamp-1" x-text="p.title"></span></td>
+                  <td><span class="px-1.5 py-0.5 rounded text-[11px] font-medium" :class="levelBadgeClass(p.level)" x-text="p.level || '其他'"></span></td>
+                  <td class="text-slate-500" x-text="p.target_audience === 'enterprise' ? '企业' : '个人'"></td>
+                  <td class="text-slate-500" x-text="p.region_name || '—'"></td>
+                  <td class="text-slate-400" x-text="p.department || '—'"></td>
+                </tr>
+              </template>
+              <tr x-show="!policies.items.length">
+                <td colspan="5" class="text-center text-slate-400 py-12">暂无政策数据。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 快捷服务入口 -->
+      <div>
+        <div class="flex items-center gap-2 mb-3">
+          <svg class="icon text-gov-600"><use href="#i-grid"/></svg>
+          <h3 class="text-base font-bold text-slate-800">快捷服务</h3>
+        </div>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <button @click="switchTab('match')" class="surface surface-hover p-5 text-left btn-press">
+            <div class="w-10 h-10 rounded-lg bg-gov-50 text-gov-600 flex items-center justify-center mb-3"><svg class="icon icon-lg"><use href="#i-search"/></svg></div>
+            <p class="font-semibold text-slate-800">政策匹配</p>
+            <p class="text-xs text-slate-500 mt-1">填写画像，匹配可申报政策</p>
+          </button>
+          <button @click="switchTab('policies')" class="surface surface-hover p-5 text-left btn-press">
+            <div class="w-10 h-10 rounded-lg bg-gov-50 text-gov-600 flex items-center justify-center mb-3"><svg class="icon icon-lg"><use href="#i-doc"/></svg></div>
+            <p class="font-semibold text-slate-800">政策库</p>
+            <p class="text-xs text-slate-500 mt-1">按级别、受众检索政策</p>
+          </button>
+          <button @click="switchTab('chat')" class="surface surface-hover p-5 text-left btn-press">
+            <div class="w-10 h-10 rounded-lg bg-gov-50 text-gov-600 flex items-center justify-center mb-3"><svg class="icon icon-lg"><use href="#i-chat"/></svg></div>
+            <p class="font-semibold text-slate-800">智能助手</p>
+            <p class="text-xs text-slate-500 mt-1">政策咨询、资格判定问答</p>
+          </button>
+          <button @click="switchTab('overview')" class="surface surface-hover p-5 text-left btn-press">
+            <div class="w-10 h-10 rounded-lg bg-gov-50 text-gov-600 flex items-center justify-center mb-3"><svg class="icon icon-lg"><use href="#i-chart"/></svg></div>
+            <p class="font-semibold text-slate-800">数据概况</p>
+            <p class="text-xs text-slate-500 mt-1">政策存量与后端状态</p>
+          </button>
+          <button @click="switchTab('profile')" class="surface surface-hover p-5 text-left btn-press">
+            <div class="w-10 h-10 rounded-lg bg-gov-50 text-gov-600 flex items-center justify-center mb-3"><svg class="icon icon-lg"><use href="#i-user"/></svg></div>
+            <p class="font-semibold text-slate-800">个人主页</p>
+            <p class="text-xs text-slate-500 mt-1">管理画像与匹配记录</p>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================== -->
+    <!-- 视图一：政策匹配                                       -->
     <!-- ===================================================== -->
     <section x-show="tab === 'match'" x-transition.opacity class="space-y-5">
 
-      <div class="flex items-center gap-3">
-        <div class="inline-flex rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200">
-          <button @click="setUserType('enterprise')"
-            :class="form.user_type === 'enterprise' ? 'bg-gov-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'"
-            class="px-5 py-2 rounded-lg text-sm font-semibold transition">🏢 企业匹配</button>
-          <button @click="setUserType('individual')"
-            :class="form.user_type === 'individual' ? 'bg-gov-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'"
-            class="px-5 py-2 rounded-lg text-sm font-semibold transition">👤 个人匹配</button>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="seg">
+          <button @click="setUserType('enterprise')" :class="form.user_type === 'enterprise' ? 'is-active' : ''" class="seg-btn btn-press"><svg class="icon"><use href="#i-building"/></svg>企业匹配</button>
+          <button @click="setUserType('individual')" :class="form.user_type === 'individual' ? 'is-active' : ''" class="seg-btn btn-press"><svg class="icon"><use href="#i-user"/></svg>个人匹配</button>
         </div>
 
         <!-- 示例预填 -->
         <div class="relative" x-data="{ open: false }">
-          <button @click="open = !open" class="text-sm px-3 py-2 rounded-lg bg-white ring-1 ring-slate-200 hover:bg-slate-50">⚡ 示例填充 ▾</button>
-          <div x-show="open" @click.outside="open = false" x-transition
-            class="absolute left-0 mt-1 w-44 bg-white rounded-lg shadow-xl ring-1 ring-slate-200 py-1 z-20">
+          <button @click="open = !open" class="text-[13px] px-3 py-2 rounded-lg bg-white ring-1 ring-slate-200 hover:bg-slate-50 btn-press transition inline-flex items-center gap-1.5">
+            <svg class="icon text-amber-500"><use href="#i-bolt"/></svg>示例填充<svg class="icon" style="width:.8em;height:.8em"><use href="#i-chevron"/></svg>
+          </button>
+          <div x-show="open" @click.outside="open = false" x-transition class="absolute left-0 mt-1 w-48 bg-white rounded-lg shadow-pop ring-1 ring-slate-200 py-1 z-20">
             <template x-for="ex in examples" :key="ex.key">
-              <button @click="loadExample(ex.key); open = false" class="w-full text-left px-3 py-2 text-sm hover:bg-gov-50">
+              <button @click="loadExample(ex.key); open = false" class="w-full text-left px-3 py-2 text-[13px] hover:bg-gov-50 btn-press transition">
                 <span x-text="ex.label"></span>
               </button>
             </template>
@@ -133,11 +285,11 @@
       <div class="grid lg:grid-cols-[380px_1fr] gap-5 items-start">
 
         <!-- ===== 左：画像表单 ===== -->
-        <div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-5 lg:sticky lg:top-24">
-          <h2 class="text-base font-bold mb-4 flex items-center gap-2">
-            <span class="w-1.5 h-5 rounded bg-gov-600"></span>
+        <div class="surface p-5 lg:sticky lg:top-24">
+          <h2 class="text-[15px] font-bold mb-4 flex items-center gap-2">
+            <span class="w-1 h-4 rounded bg-gov-600"></span>
             <span x-text="form.user_type === 'enterprise' ? '企业画像' : '个人画像'"></span>
-            <span class="ml-auto text-xs font-normal text-slate-400">懒填写：留空不阻塞</span>
+            <span class="ml-auto text-[11px] font-normal text-slate-400">字段均为选填</span>
           </h2>
 
           <div class="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
@@ -148,9 +300,11 @@
               <button type="button" @click="lookupEnterprise()"
                 :disabled="loading.lookup || (!form.profile.name && !form.profile.credit_code)"
                 :title="(!form.profile.name && !form.profile.credit_code) ? '请先填写企业名称或信用代码' : '从博查 AI 拉取工商信息'"
-                class="w-full px-4 py-2 rounded-xl bg-gov-50 text-gov-700 ring-1 ring-gov-200 hover:bg-gov-100 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium flex items-center justify-center gap-1.5 transition">
-                <span x-show="!loading.lookup">🔍 自动拉取工商信息</span>
-                <span x-show="loading.lookup">⏳ 正在从博查拉取…</span>
+                class="w-full px-4 py-2 rounded-lg bg-gov-50 text-gov-700 ring-1 ring-gov-200 hover:bg-gov-100 disabled:opacity-50 disabled:cursor-not-allowed text-[13px] font-medium flex items-center justify-center gap-1.5 btn-press transition">
+                <svg class="icon" x-show="!loading.lookup"><use href="#i-search"/></svg>
+                <svg class="icon" x-show="loading.lookup"><use href="#i-hourglass"/></svg>
+                <span x-show="!loading.lookup">自动拉取工商信息</span>
+                <span x-show="loading.lookup">正在拉取…</span>
               </button>
               <div class="field"><label>企业名称</label><input x-model="form.profile.name" placeholder="宁德时代新能源科技股份有限公司"></div>
               <div class="grid grid-cols-2 gap-3">
@@ -158,7 +312,7 @@
                 <div class="field"><label>法人代表</label><input x-model="form.profile.legal_rep"></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
-                <div class="field"><label>注册资本(元)</label><input type="number" x-model="form.profile.reg_capital" placeholder="如 50000000"></div>
+                <div class="field"><label>注册资本(元)</label><input type="number" x-model="form.profile.reg_capital" placeholder="如 50000000" class="tnum"></div>
                 <div class="field"><label>成立日期</label><input type="date" x-model="form.profile.establish_date"></div>
               </div>
               <div class="field"><label>注册地址</label><input x-model="form.profile.reg_address" placeholder="福建省宁德市蕉城区…"><p class="hint">地域匹配依据，建议含省市</p></div>
@@ -183,12 +337,12 @@
                 </div>
               </div>
               <div class="grid grid-cols-2 gap-3">
-                <div class="field"><label>员工人数</label><input type="number" x-model="form.profile.employee_count"></div>
-                <div class="field"><label>成立年限</label><input type="number" x-model="form.profile.operating_years"></div>
+                <div class="field"><label>员工人数</label><input type="number" x-model="form.profile.employee_count" class="tnum"></div>
+                <div class="field"><label>成立年限</label><input type="number" x-model="form.profile.operating_years" class="tnum"></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
                 <div class="field"><label>研发占比</label><input x-model="form.profile.rd_ratio" placeholder="5-8%"></div>
-                <div class="field"><label>发明专利</label><input type="number" x-model="form.profile.invention_patents"></div>
+                <div class="field"><label>发明专利</label><input type="number" x-model="form.profile.invention_patents" class="tnum"></div>
               </div>
               <div class="field"><label>经营范围</label><input x-model="form.profile.business_scope_detail"></div>
             </div>
@@ -197,7 +351,7 @@
             <div x-show="form.user_type === 'individual'" class="space-y-3">
               <div class="grid grid-cols-2 gap-3">
                 <div class="field"><label>姓名</label><input x-model="form.profile.name"></div>
-                <div class="field"><label>年龄</label><input type="number" x-model="form.profile.age"></div>
+                <div class="field"><label>年龄</label><input type="number" x-model="form.profile.age" class="tnum"></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
                 <div class="field"><label>性别</label>
@@ -234,11 +388,11 @@
               </div>
               <div class="field"><label>工作单位</label><input x-model="form.profile.employer_name"></div>
               <div class="grid grid-cols-2 gap-3">
-                <div class="field"><label>月收入(元)</label><input type="number" x-model="form.profile.monthly_income"></div>
-                <div class="field"><label>年收入(元)</label><input type="number" x-model="form.profile.annual_income"></div>
+                <div class="field"><label>月收入(元)</label><input type="number" x-model="form.profile.monthly_income" class="tnum"></div>
+                <div class="field"><label>年收入(元)</label><input type="number" x-model="form.profile.annual_income" class="tnum"></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
-                <div class="field"><label>社保年限</label><input type="number" x-model="form.profile.social_security_years"></div>
+                <div class="field"><label>社保年限</label><input type="number" x-model="form.profile.social_security_years" class="tnum"></div>
                 <div class="field"><label>婚姻状况</label>
                   <select x-model="form.profile.marital_status"><option value="">不填</option>
                     <template x-for="o in maritalOptions" :key="o"><option :value="o" x-text="o"></option></template>
@@ -251,14 +405,14 @@
                     <template x-for="o in housingOptions" :key="o.v"><option :value="o.v" x-text="o.l"></option></template>
                   </select>
                 </div>
-                <label class="flex items-center gap-2 pb-2 text-sm">
+                <label class="flex items-center gap-2 pb-2 text-[13px]">
                   <input type="checkbox" x-model="form.profile.has_house_in_city" class="w-4 h-4 rounded accent-gov-600">
                   <span>本市有自有住房</span>
                 </label>
               </div>
               <div class="field"><label>特殊身份</label><input x-model="form.profile.special_identities_str" placeholder="逗号分隔：应届毕业生,退役军人"></div>
               <div class="field"><label>职称</label><input x-model="form.profile.professional_titles_str" placeholder="逗号分隔：高级工程师,经济师"></div>
-              <label class="flex items-center gap-2 text-sm">
+              <label class="flex items-center gap-2 text-[13px]">
                 <input type="checkbox" x-model="form.profile.has_children" class="w-4 h-4 rounded accent-gov-600">
                 <span>有子女</span>
               </label>
@@ -269,96 +423,93 @@
           <!-- 操作按钮 -->
           <div class="mt-4 flex gap-2">
             <button @click="runMatch" :disabled="loading.match"
-              class="flex-1 bg-gov-600 hover:bg-gov-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-xl transition shadow-sm">
-              <span x-show="!loading.match">🔍 开始匹配</span>
+              class="flex-1 bg-gov-600 hover:bg-gov-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-lg btn-press transition shadow-accent inline-flex items-center justify-center gap-1.5">
+              <svg class="icon" x-show="!loading.match"><use href="#i-search"/></svg>
+              <svg class="icon animate-spin" x-show="loading.match"><use href="#i-hourglass"/></svg>
+              <span x-show="!loading.match">开始匹配</span>
               <span x-show="loading.match">匹配中…</span>
             </button>
-            <button @click="resetForm" class="px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 text-sm">重置</button>
+            <button @click="resetForm" class="px-4 py-2.5 rounded-lg ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 btn-press transition text-[13px]">重置</button>
           </div>
-          <!-- 登录且已载入个人主页画像：把匹配表单改动存回个人主页（匹配本身不写库） -->
           <button x-show="auth.loggedIn && form.boundProfileId" @click="saveMatchProfile()" :disabled="loading.saveMatch"
-            class="mt-2 w-full px-4 py-2 rounded-xl ring-1 ring-gov-200 text-gov-700 hover:bg-gov-50 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium transition flex items-center justify-center gap-1">
-            <span x-show="!loading.saveMatch">💾 存到我的画像</span>
+            class="mt-2 w-full px-4 py-2 rounded-lg ring-1 ring-gov-200 text-gov-700 hover:bg-gov-50 disabled:opacity-50 disabled:cursor-not-allowed text-[13px] font-medium btn-press transition flex items-center justify-center gap-1.5">
+            <svg class="icon"><use href="#i-save"/></svg>
+            <span x-show="!loading.saveMatch">存到我的画像</span>
             <span x-show="loading.saveMatch">保存中…</span>
           </button>
-          <p x-show="auth.loggedIn && form.boundProfileId" class="mt-1.5 text-xs text-slate-400 text-center">已载入个人主页画像，改动可存回</p>
+          <p x-show="auth.loggedIn && form.boundProfileId" class="mt-1.5 text-[11px] text-slate-400 text-center">已载入个人主页画像，改动可存回</p>
         </div>
 
         <!-- ===== 右：匹配结果 ===== -->
         <div class="space-y-4 min-h-[300px]">
 
-          <div x-show="!matchResult && !loading.match" class="bg-white rounded-2xl ring-1 ring-slate-200 p-12 text-center">
-            <div class="text-5xl mb-3">📋</div>
-            <p class="text-slate-500">填写左侧画像信息，点击「开始匹配」<br />系统将按 规则过滤 ∩ 向量召回 ∩ LLM 精细匹配 返回可解释结果。</p>
+          <div x-show="!matchResult && !loading.match" class="surface p-12 text-center">
+            <div class="w-14 h-14 mx-auto rounded-xl bg-gov-50 text-gov-500 flex items-center justify-center mb-3">
+              <svg class="icon icon-lg"><use href="#i-clipboard"/></svg>
+            </div>
+            <p class="text-slate-500 text-[13px]">填写左侧画像信息后点击「开始匹配」，<br />结果按匹配度排序展示，含条件分析与申报建议。</p>
           </div>
 
-          <div x-show="loading.match" class="bg-white rounded-2xl ring-1 ring-slate-200 p-8">
+          <div x-show="loading.match" class="surface p-6">
             <div class="flex items-center gap-3">
-              <div class="inline-block w-8 h-8 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin shrink-0"></div>
+              <div class="inline-block w-7 h-7 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin shrink-0"></div>
               <div class="flex-1 min-w-0">
-                <p class="text-slate-700 font-medium text-sm" x-text="matchProgress.label"></p>
-                <p class="text-xs text-slate-400 mt-1"
-                   x-show="matchProgress.candidates"
-                   x-text="'已精细匹配 ' + matchProgress.matched + ' / ' + matchProgress.candidates + ' 条候选政策'"></p>
+                <p class="text-slate-700 font-medium text-[13px]" x-text="matchProgress.label"></p>
+                <p class="text-xs text-slate-400 mt-1 tnum" x-show="matchProgress.candidates" x-text="'已精细匹配 ' + matchProgress.matched + ' / ' + matchProgress.candidates + ' 条候选政策'"></p>
               </div>
             </div>
-            <!-- 进度条：已匹配 / 候选 -->
             <div class="mt-3 h-1.5 bg-slate-100 rounded-full overflow-hidden" x-show="matchProgress.candidates">
-              <div class="h-full bg-gov-500 transition-all duration-300"
-                   :style="`width:${matchProgress.candidates ? Math.min(100, Math.round(matchProgress.matched / matchProgress.candidates * 100)) : 4}%`"></div>
+              <div class="h-full bg-gov-500 transition-all duration-300 rounded-full" :style="`width:${matchProgress.candidates ? Math.min(100, Math.round(matchProgress.matched / matchProgress.candidates * 100)) : 4}%`"></div>
             </div>
           </div>
 
           <template x-if="matchResult">
             <div class="space-y-4">
-              <div class="flex flex-wrap items-center gap-3 text-sm">
-                <span class="px-3 py-1.5 rounded-lg bg-gov-50 text-gov-700 font-semibold" x-text="'共匹配 ' + displayMatches.length + ' 条政策（≥60分）'"></span>
-                <span class="px-2 py-1 rounded-md bg-slate-100 text-slate-500 text-xs" x-text="'LLM·' + matchResult.used_llm_backend"></span>
-                <span class="px-2 py-1 rounded-md bg-slate-100 text-slate-500 text-xs" x-text="'向量·' + matchResult.used_embedding_backend"></span>
+              <div class="flex flex-wrap items-center gap-3 text-[13px]">
+                <span class="px-3 py-1.5 rounded-md bg-gov-50 text-gov-700 font-semibold" x-text="'共匹配 ' + displayMatches.length + ' 条政策（≥60分）'"></span>
+                <span class="px-2 py-1 rounded bg-slate-100 text-slate-500 text-xs" x-text="'LLM·' + matchResult.used_llm_backend"></span>
+                <span class="px-2 py-1 rounded bg-slate-100 text-slate-500 text-xs" x-text="'向量·' + matchResult.used_embedding_backend"></span>
               </div>
 
               <template x-if="matchResult.suggestions && matchResult.suggestions.length">
-                <div class="bg-amber-50 ring-1 ring-amber-200 rounded-xl p-4">
-                  <p class="text-sm font-semibold text-amber-800 mb-1">💡 画像完善建议</p>
-                  <ul class="text-sm text-amber-700 list-disc ml-5 space-y-0.5">
+                <div class="rounded-lg ring-1 ring-amber-200 bg-amber-50 p-4">
+                  <p class="text-[13px] font-semibold text-amber-800 mb-1 inline-flex items-center gap-1.5"><svg class="icon"><use href="#i-bulb"/></svg>画像完善建议</p>
+                  <ul class="text-[13px] text-amber-700 list-disc ml-5 space-y-0.5">
                     <template x-for="s in matchResult.suggestions" :key="s"><li x-text="s"></li></template>
                   </ul>
                 </div>
               </template>
 
               <template x-for="(item, idx) in displayMatches" :key="item.policy_id">
-                <div class="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-5 cursor-pointer transition hover:ring-gov-400 hover:shadow-md"
-                     role="button" tabindex="0"
-                     @click="openMatchedPolicy(item)"
-                     @keydown.enter.prevent="openMatchedPolicy(item)">
-                  <!-- 标题行：序号 + 标题(蓝) + 分数徽章 -->
+                <div class="surface surface-hover p-5 cursor-pointer" role="button" tabindex="0" @click="openMatchedPolicy(item)" @keydown.enter.prevent="openMatchedPolicy(item)">
+                  <!-- 标题行：序号 + 标题 + 分数 -->
                   <div class="flex items-center justify-between gap-3">
                     <div class="flex items-center gap-2 min-w-0">
-                      <span class="text-xs font-mono text-slate-400 shrink-0" x-text="'#' + (idx + 1)"></span>
-                      <h3 class="font-bold text-[#1890ff] leading-snug truncate" x-text="item.policy_title || '未命名政策'"></h3>
+                      <span class="text-xs font-mono text-slate-400 shrink-0 tnum" x-text="'#' + (idx + 1)"></span>
+                      <h3 class="font-bold text-gov-700 leading-snug truncate" x-text="item.policy_title || '未命名政策'"></h3>
                     </div>
-                    <span class="shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold whitespace-nowrap"
+                    <span class="shrink-0 px-2.5 py-1 rounded-md text-[13px] font-bold whitespace-nowrap tnum font-display"
                       :style="`color:${scoreColor(item.match_score)};background-color:${scoreColor(item.match_score)}1a`"
                       x-text="item.match_score + '分'"></span>
                   </div>
 
-                  <!-- 元数据行：受理部门 / 年度 / 地区 -->
+                  <!-- 元数据行 -->
                   <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mt-2" x-show="item.department || item.publish_year || item.region_name">
-                    <span x-show="item.department"><span class="text-slate-400">🏛</span> <span class="text-slate-700" x-text="item.department"></span></span>
-                    <span x-show="item.publish_year"><span class="text-slate-400">📅</span> <span class="text-slate-700" x-text="item.publish_year"></span></span>
-                    <span x-show="item.region_name"><span class="text-slate-400">📍</span> <span class="text-slate-700" x-text="item.region_name"></span></span>
+                    <span x-show="item.department" class="inline-flex items-center gap-1"><svg class="icon text-slate-400"><use href="#i-bank"/></svg><span class="text-slate-700" x-text="item.department"></span></span>
+                    <span x-show="item.publish_year" class="inline-flex items-center gap-1"><svg class="icon text-slate-400"><use href="#i-calendar"/></svg><span class="text-slate-700 tnum" x-text="item.publish_year"></span></span>
+                    <span x-show="item.region_name" class="inline-flex items-center gap-1"><svg class="icon text-slate-400"><use href="#i-pin"/></svg><span class="text-slate-700" x-text="item.region_name"></span></span>
                   </div>
 
-                  <!-- 支持力度（截断 + 悬停全文） -->
-                  <p x-show="item.support_summary" class="mt-2 text-sm text-slate-600 leading-relaxed line-clamp-2" :title="item.support_summary">
+                  <!-- 支持力度 -->
+                  <p x-show="item.support_summary" class="mt-2 text-[13px] text-slate-600 leading-relaxed line-clamp-2" :title="item.support_summary">
                     <span class="text-xs text-slate-400 mr-1">支持力度</span><span x-text="item.support_summary"></span>
                   </p>
 
                   <!-- 截止时间 -->
                   <div x-show="item.application_deadline" class="mt-2 flex items-center gap-2 text-xs">
-                    <span class="text-slate-400">⏰ 截止</span>
-                    <span class="font-medium text-slate-600" x-text="item.application_deadline"></span>
-                    <span x-show="item.days_remaining != null" class="px-1.5 py-0.5 rounded"
+                    <span class="text-slate-400 inline-flex items-center gap-1"><svg class="icon"><use href="#i-clock"/></svg>截止</span>
+                    <span class="font-medium text-slate-600 tnum" x-text="item.application_deadline"></span>
+                    <span x-show="item.days_remaining != null" class="px-1.5 py-0.5 rounded tnum"
                       :class="item.days_remaining < 30 ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-700'"
                       x-text="'剩 ' + item.days_remaining + ' 天'"></span>
                   </div>
@@ -366,13 +517,15 @@
                   <!-- 需关注：仅未满足条件 -->
                   <template x-if="riskyConditions(item).length">
                     <div class="mt-3 pt-3 border-t border-slate-100">
-                      <p class="text-xs font-semibold text-amber-600 mb-1.5">⚠ 需关注</p>
+                      <p class="text-xs font-semibold text-amber-600 mb-1.5 inline-flex items-center gap-1"><svg class="icon"><use href="#i-warn"/></svg>需关注</p>
                       <div class="space-y-1">
                         <template x-for="c in riskyConditions(item)" :key="c.condition">
-                          <div class="flex items-start gap-2 text-sm">
+                          <div class="flex items-start gap-2 text-[13px]">
                             <span class="mt-0.5 w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-xs font-bold"
-                              :class="c.is_info_gap ? 'bg-amber-100 text-amber-600' : 'bg-red-100 text-red-500'"
-                              x-text="c.is_info_gap ? '⚠' : '✗'"></span>
+                              :class="c.is_info_gap ? 'bg-amber-100 text-amber-600' : 'bg-red-100 text-red-500'">
+                              <svg class="icon" x-show="c.is_info_gap"><use href="#i-warn"/></svg>
+                              <svg class="icon" x-show="!c.is_info_gap"><use href="#i-x"/></svg>
+                            </span>
                             <div class="flex-1">
                               <span class="font-medium text-slate-700" x-text="c.condition"></span>
                               <span x-show="c.is_info_gap" class="ml-1 px-1.5 py-0.5 rounded text-xs bg-amber-50 text-amber-600 align-middle">信息不足</span>
@@ -388,14 +541,14 @@
                   <template x-if="item.risk_notes && item.risk_notes.length">
                     <div class="mt-2 flex flex-wrap gap-1.5">
                       <template x-for="r in item.risk_notes" :key="r">
-                        <span class="px-2 py-1 rounded-md bg-orange-50 text-orange-600 text-xs">⚠ <span x-text="r"></span></span>
+                        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 text-amber-600 text-xs"><svg class="icon"><use href="#i-warn"/></svg><span x-text="r"></span></span>
                       </template>
                     </div>
                   </template>
                 </div>
               </template>
 
-              <div x-show="displayMatches.length === 0" class="bg-white rounded-2xl ring-1 ring-slate-200 p-10 text-center text-slate-400">
+              <div x-show="displayMatches.length === 0" class="surface p-10 text-center text-slate-400">
                 未匹配到政策，尝试完善画像或切换用户类型。
               </div>
             </div>
@@ -405,10 +558,10 @@
     </section>
 
     <!-- ===================================================== -->
-    <!-- 视图二：政策库                                          -->
+    <!-- 视图二：政策库                                         -->
     <!-- ===================================================== -->
     <section x-show="tab === 'policies'" x-transition.opacity class="space-y-4">
-      <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-4 flex flex-wrap items-end gap-3">
+      <div class="surface p-4 flex flex-wrap items-end gap-3">
         <div class="field !mb-0">
           <label>受众</label>
           <select x-model="policyFilter.target_audience" @change="resetPolicyPage(); loadPolicies()">
@@ -426,88 +579,100 @@
             <option value="市级">市级</option>
           </select>
         </div>
-        <div class="flex-1 min-w-[200px]">
-          <label class="block text-xs text-slate-500 mb-1">关键词</label>
-          <input x-model="policyFilter.keyword" @keydown.enter="resetPolicyPage(); loadPolicies()"
-            placeholder="搜索标题…" class="w-full px-3 py-2 rounded-lg ring-1 ring-slate-200 focus:ring-gov-500 outline-none text-sm">
+        <div class="field !mb-0 flex-1 min-w-[200px]">
+          <label>关键词</label>
+          <input x-model="policyFilter.keyword" @keydown.enter="resetPolicyPage(); loadPolicies()" placeholder="搜索政策标题…">
         </div>
-        <button @click="resetPolicyPage(); loadPolicies()" class="bg-gov-600 hover:bg-gov-700 text-white px-4 py-2 rounded-lg text-sm font-medium">查询</button>
+        <button @click="resetPolicyPage(); loadPolicies()" class="bg-gov-600 hover:bg-gov-700 text-white px-4 py-2 rounded-md text-[13px] font-medium btn-press transition inline-flex items-center gap-1.5"><svg class="icon"><use href="#i-search"/></svg>查询</button>
       </div>
 
-      <div x-show="!loading.policies && policies.items.length" class="grid sm:grid-cols-2 gap-4">
-        <template x-for="p in policies.items" :key="p.policy_id">
-          <button @click="openPolicy(p.policy_id)"
-            class="text-left bg-white rounded-2xl ring-1 ring-slate-200 hover:ring-gov-400 hover:shadow-md transition p-4 flex flex-col gap-2">
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded text-xs font-medium" :class="levelBadgeClass(p.level)" x-text="p.level || '其他'"></span>
-              <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-500" x-text="p.target_audience === 'enterprise' ? '企业' : '个人'"></span>
-            </div>
-            <h3 class="font-semibold text-slate-800 leading-snug line-clamp-2" x-text="p.title"></h3>
-            <p class="text-xs text-slate-500" x-text="p.department || ''"></p>
-            <div x-show="p.policy_types && p.policy_types.length" class="flex flex-wrap gap-1">
-              <template x-for="t in (p.policy_types || [])" :key="t">
-                <span class="px-1.5 py-0.5 rounded bg-gov-50 text-gov-600 text-[11px]" x-text="t"></span>
+      <!-- 政策表格 -->
+      <div class="surface overflow-hidden" x-show="!loading.policies && policies.items.length">
+        <div class="overflow-x-auto">
+          <table class="data-table">
+            <thead>
+              <tr><th class="min-w-[300px]">政策标题</th><th>级别</th><th>受众</th><th>受理部门</th><th>地区</th></tr>
+            </thead>
+            <tbody>
+              <template x-for="p in policies.items" :key="p.policy_id">
+                <tr class="row-clickable" @click="openPolicy(p.policy_id)">
+                  <td>
+                    <p class="font-medium text-gov-700 line-clamp-1" x-text="p.title"></p>
+                    <div x-show="p.policy_types && p.policy_types.length" class="flex flex-wrap gap-1 mt-1">
+                      <template x-for="t in (p.policy_types || [])" :key="t">
+                        <span class="px-1.5 py-0.5 rounded bg-gov-50 text-gov-600 text-[11px]" x-text="t"></span>
+                      </template>
+                    </div>
+                  </td>
+                  <td><span class="px-1.5 py-0.5 rounded text-[11px] font-medium" :class="levelBadgeClass(p.level)" x-text="p.level || '其他'"></span></td>
+                  <td class="text-slate-500" x-text="p.target_audience === 'enterprise' ? '企业' : '个人'"></td>
+                  <td class="text-slate-500" x-text="p.department || '—'"></td>
+                  <td class="text-slate-400"><span class="inline-flex items-center gap-1"><svg class="icon"><use href="#i-pin"/></svg><span x-text="p.region_name || '—'"></span></span></td>
+                </tr>
               </template>
-            </div>
-            <p x-show="p.region_name" class="text-xs text-slate-400 mt-auto" x-text="'📍 ' + (p.region_name || '')"></p>
-          </button>
-        </template>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div x-show="loading.policies" class="text-center py-16">
         <div class="inline-block w-8 h-8 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin"></div>
       </div>
-      <div x-show="!loading.policies && !policies.items.length" class="bg-white rounded-2xl ring-1 ring-slate-200 p-12 text-center text-slate-400">
-        暂无政策数据。可运行 <code class="text-gov-600">python scripts/seed_data.py</code> 写入种子政策。
+      <div x-show="!loading.policies && !policies.items.length" class="surface p-12 text-center text-slate-400">
+        暂无政策数据，可调整筛选条件后重试。
       </div>
 
-      <div x-show="policies.items.length" class="flex items-center justify-center gap-4 text-sm">
+      <div x-show="policies.items.length" class="flex items-center justify-center gap-4 text-[13px]">
         <button @click="policyFilter.page--; loadPolicies()" :disabled="policyFilter.page <= 1"
-          class="px-3 py-1.5 rounded-lg ring-1 ring-slate-200 disabled:opacity-40 hover:bg-slate-50">上一页</button>
-        <span class="text-slate-500" x-text="'第 ' + policyFilter.page + ' 页 / 共 ' + policyPages + ' 页（' + policies.total + ' 条）'"></span>
+          class="px-3 py-1.5 rounded-md ring-1 ring-slate-200 disabled:opacity-40 hover:bg-slate-50 btn-press transition">上一页</button>
+        <span class="text-slate-500 tnum" x-text="'第 ' + policyFilter.page + ' 页 / 共 ' + policyPages + ' 页（' + policies.total + ' 条）'"></span>
         <button @click="policyFilter.page++; loadPolicies()" :disabled="policyFilter.page >= policyPages"
-          class="px-3 py-1.5 rounded-lg ring-1 ring-slate-200 disabled:opacity-40 hover:bg-slate-50">下一页</button>
+          class="px-3 py-1.5 rounded-md ring-1 ring-slate-200 disabled:opacity-40 hover:bg-slate-50 btn-press transition">下一页</button>
       </div>
     </section>
 
     <!-- ===================================================== -->
-    <!-- 视图三：智能助手                                        -->
+    <!-- 视图三：智能助手                                       -->
     <!-- ===================================================== -->
     <section x-show="tab === 'chat'" x-transition.opacity>
-      <div class="bg-white rounded-2xl ring-1 ring-slate-200 flex flex-col" style="height: calc(100vh - 180px); min-height: 460px;">
+      <div class="surface flex flex-col chat-shell overflow-hidden">
         <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
           <template x-if="auth.loggedIn">
-            <span class="text-sm text-slate-600" x-text="(auth.userType === 'enterprise' ? '🏢 ' : '👤 ') + auth.name"></span>
+            <span class="text-[13px] text-slate-600 inline-flex items-center gap-1">
+              <svg class="icon text-gov-500" x-show="auth.userType === 'enterprise'"><use href="#i-building"/></svg>
+              <svg class="icon text-amber-500" x-show="auth.userType !== 'enterprise'"><use href="#i-user"/></svg>
+              <span x-text="auth.name"></span>
+            </span>
           </template>
           <template x-if="!auth.loggedIn">
-            <span class="px-2 py-1 rounded-md bg-amber-50 text-amber-600 text-xs">👁 匿名模式 · <button @click="openAuthModal('login')" class="underline hover:text-amber-700">登录更精准</button></span>
+            <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 text-amber-600 text-xs"><svg class="icon"><use href="#i-eye"/></svg>匿名模式 · <button @click="openAuthModal('login')" class="underline hover:text-amber-700">登录更精准</button></span>
           </template>
-          <span x-show="chat.sessionId" class="ml-auto text-xs text-slate-400 font-mono" x-text="'会话 ' + (chat.sessionId || '').slice(0, 12) + '…'"></span>
-          <button x-show="chat.messages.length" @click="clearHistory" class="text-xs text-slate-400 hover:text-red-500">清空</button>
+          <span x-show="chat.sessionId" class="ml-auto text-xs text-slate-400 font-mono tnum" x-text="'会话 ' + (chat.sessionId || '').slice(0, 12) + '…'"></span>
+          <button x-show="chat.messages.length" @click="clearHistory" class="text-xs text-slate-400 hover:text-red-500 transition">清空</button>
         </div>
 
         <div class="flex-1 overflow-y-auto p-4 space-y-4" x-ref="chatBox">
           <div x-show="!chat.messages.length" class="h-full flex items-center justify-center text-center text-slate-400">
             <div>
-              <div class="text-4xl mb-2">💬</div>
-              <p class="text-sm">直接输入问题即可对话。<br />试试问「我能申请什么政策？」「高新技术企业有什么补贴？」</p>
+              <div class="w-12 h-12 mx-auto rounded-xl bg-gov-50 text-gov-500 flex items-center justify-center mb-2"><svg class="icon icon-lg"><use href="#i-chat"/></svg></div>
+              <p class="text-[13px]">输入问题开始对话，可咨询政策内容、匹配推荐或单政策资格判定。</p>
             </div>
           </div>
 
           <template x-for="(m, i) in chat.messages" :key="i">
             <div :class="m.role === 'user' ? 'flex justify-end' : 'flex justify-start'">
-              <div :class="m.role === 'user' ? 'bg-gov-600 text-white rounded-2xl rounded-br-sm' : 'bg-slate-100 text-slate-800 rounded-2xl rounded-bl-sm'"
-                class="max-w-[80%] px-4 py-2.5 text-sm leading-relaxed">
+              <div :class="m.role === 'user' ? 'bg-gov-600 text-white rounded-xl rounded-br-md shadow-accent' : 'bg-slate-100 text-slate-800 rounded-xl rounded-bl-md'"
+                class="max-w-[80%] px-4 py-2.5 text-[13px] leading-relaxed">
                 <div x-show="m.intent" class="mb-1"><span class="px-1.5 py-0.5 rounded text-[10px] bg-white/30" x-text="'意图：' + m.intent"></span></div>
                 <p class="whitespace-pre-wrap" x-text="m.content"></p>
                 <div x-show="m.followups && m.followups.length" class="mt-2 flex flex-wrap gap-1">
                   <template x-for="q in m.followups" :key="q">
-                    <button @click="sendChat(q)" class="px-2 py-1 rounded-md bg-white/70 text-gov-700 text-xs hover:bg-white">💬 <span x-text="q"></span></button>
+                    <button @click="sendChat(q)" class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/70 text-gov-700 text-xs hover:bg-white btn-press transition"><svg class="icon"><use href="#i-chat"/></svg><span x-text="q"></span></button>
                   </template>
                 </div>
                 <div x-show="m.policies && m.policies.length" class="mt-2 flex flex-wrap gap-1">
                   <template x-for="p in m.policies" :key="p.policy_id">
-                    <button @click="openPolicy(p.policy_id)" class="px-2 py-1 rounded-md bg-white/70 text-slate-700 text-xs hover:bg-white">📄 <span x-text="p.policy_title || p.title || '政策'"></span></button>
+                    <button @click="openPolicy(p.policy_id)" class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/70 text-slate-700 text-xs hover:bg-white btn-press transition"><svg class="icon"><use href="#i-doc"/></svg><span x-text="p.policy_title || p.title || '政策'"></span></button>
                   </template>
                 </div>
               </div>
@@ -515,7 +680,7 @@
           </template>
 
           <div x-show="loading.chat" class="flex justify-start">
-            <div class="bg-slate-100 rounded-2xl rounded-bl-sm px-4 py-3 text-sm text-slate-400">
+            <div class="bg-slate-100 rounded-xl rounded-bl-md px-4 py-3 text-[13px] text-slate-400">
               <span class="inline-flex gap-1">
                 <span class="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style="animation-delay:0ms"></span>
                 <span class="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style="animation-delay:150ms"></span>
@@ -527,61 +692,74 @@
 
         <div class="p-3 border-t border-slate-100 flex gap-2">
           <input x-model="chat.input" @keydown.enter="sendChat()" :disabled="loading.chat"
-            placeholder="输入消息，回车发送…" class="flex-1 px-3 py-2.5 rounded-xl ring-1 ring-slate-200 focus:ring-gov-500 outline-none text-sm">
+            placeholder="输入消息，回车发送…" class="flex-1 px-3 py-2.5 rounded-lg ring-1 ring-slate-200 focus:ring-gov-500 outline-none text-[13px]">
           <button @click="sendChat()" :disabled="loading.chat || !chat.input.trim()"
-            class="bg-gov-600 hover:bg-gov-700 disabled:opacity-40 text-white px-5 py-2.5 rounded-xl text-sm font-medium">发送</button>
+            class="bg-gov-600 hover:bg-gov-700 disabled:opacity-40 text-white px-5 py-2.5 rounded-lg text-[13px] font-medium btn-press transition">发送</button>
         </div>
       </div>
     </section>
 
     <!-- ===================================================== -->
-    <!-- 视图四：数据概况                                        -->
+    <!-- 视图四：数据概况                                       -->
     <!-- ===================================================== -->
     <section x-show="tab === 'overview'" x-transition.opacity class="space-y-5">
-      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-5 flex items-center gap-4">
-          <div class="w-12 h-12 rounded-xl bg-gov-50 flex items-center justify-center text-2xl">📜</div>
-          <div><p class="text-xs text-slate-400">政策总数</p><p class="text-2xl font-bold text-gov-700" x-text="stats.policyTotal"></p></div>
+      <div>
+        <div class="flex items-center gap-2 mb-3">
+          <svg class="icon text-gov-600"><use href="#i-database"/></svg>
+          <h3 class="text-base font-bold text-slate-800">政策数据中心</h3>
         </div>
-        <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-5 flex items-center gap-4">
-          <div class="w-12 h-12 rounded-xl bg-emerald-50 flex items-center justify-center text-2xl">🏢</div>
-          <div><p class="text-xs text-slate-400">企业政策</p><p class="text-2xl font-bold text-emerald-700" x-text="stats.enterprisePolicies"></p></div>
-        </div>
-        <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-5 flex items-center gap-4">
-          <div class="w-12 h-12 rounded-xl bg-amber-50 flex items-center justify-center text-2xl">👤</div>
-          <div><p class="text-xs text-slate-400">个人政策</p><p class="text-2xl font-bold text-amber-700" x-text="stats.individualPolicies"></p></div>
-        </div>
-        <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-5 flex items-center gap-4">
-          <div class="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-2xl">✅</div>
-          <div><p class="text-xs text-slate-400">服务状态</p><p class="text-2xl font-bold text-slate-700">运行中</p></div>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="stat-cell">
+            <p class="stat-label"><svg class="icon text-gov-500"><use href="#i-doc"/></svg>政策总数</p>
+            <p class="stat-value tnum"><span x-text="stats.policyTotal"></span><span class="stat-suffix">条</span></p>
+          </div>
+          <div class="stat-cell" style="--accent:#059669">
+            <p class="stat-label"><svg class="icon" style="color:#059669"><use href="#i-building"/></svg>企业政策</p>
+            <p class="stat-value tnum" style="color:#047857"><span x-text="stats.enterprisePolicies"></span><span class="stat-suffix">条</span></p>
+          </div>
+          <div class="stat-cell" style="--accent:#b8760f">
+            <p class="stat-label"><svg class="icon" style="color:#b8760f"><use href="#i-user"/></svg>个人政策</p>
+            <p class="stat-value tnum" style="color:#9a6308"><span x-text="stats.individualPolicies"></span><span class="stat-suffix">条</span></p>
+          </div>
+          <div class="stat-cell" style="--accent:#475569">
+            <p class="stat-label"><svg class="icon" style="color:#475569"><use href="#i-check"/></svg>服务状态</p>
+            <p class="stat-value" style="color:#334155">运行中</p>
+          </div>
         </div>
       </div>
 
-      <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-5">
-        <h3 class="font-bold mb-3">当前后端</h3>
-        <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
-          <template x-for="(v, k) in backends" :key="k">
-            <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50">
-              <span class="text-slate-500" x-text="backendLabel(k)"></span>
-              <span class="font-mono font-semibold text-gov-700" x-text="v || '—'"></span>
-            </div>
-          </template>
+      <div class="surface overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-200/70">
+          <h3 class="text-base font-bold text-slate-800">当前后端</h3>
         </div>
-        <p class="mt-3 text-xs text-slate-400">后端通过环境变量 <code>*_BACKEND</code> 切换；无 API Key 时自动降级 Mock。</p>
+        <div class="overflow-x-auto">
+          <table class="data-table">
+            <thead><tr><th>组件</th><th>实现</th></tr></thead>
+            <tbody>
+              <template x-for="(v, k) in backends" :key="k">
+                <tr>
+                  <td class="text-slate-500" x-text="backendLabel(k)"></td>
+                  <td class="font-mono font-semibold text-gov-700 tnum" x-text="v || '—'"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <p class="px-5 py-3 text-xs text-slate-400 border-t border-slate-100">后端通过环境变量 <code class="text-gov-600">*_BACKEND</code> 切换，无 API Key 时自动降级 Mock。</p>
       </div>
     </section>
 
     <!-- ===================================================== -->
-    <!-- 视图五：个人主页                                        -->
+    <!-- 视图五：个人主页                                       -->
     <!-- ===================================================== -->
     <section x-show="tab === 'profile'" x-transition.opacity class="space-y-5">
 
       <!-- 未登录引导 -->
       <template x-if="!auth.loggedIn">
-        <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-12 text-center">
-          <div class="text-5xl mb-3">🔒</div>
+        <div class="surface p-12 text-center">
+          <div class="w-14 h-14 mx-auto rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mb-3"><svg class="icon icon-lg"><use href="#i-info"/></svg></div>
           <p class="text-slate-500 mb-4">请先登录以查看个人主页</p>
-          <button @click="openAuthModal('login')" class="px-6 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium transition">去登录</button>
+          <button @click="openAuthModal('login')" class="px-6 py-2.5 rounded-lg bg-gov-600 hover:bg-gov-700 text-white font-medium btn-press transition shadow-accent">去登录</button>
         </div>
       </template>
 
@@ -590,9 +768,9 @@
         <div class="space-y-5">
 
           <!-- 加载中 -->
-          <div x-show="profilePage.loading" class="bg-white rounded-2xl ring-1 ring-slate-200 p-12 text-center">
-            <div class="inline-block w-10 h-10 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin"></div>
-            <p class="mt-3 text-slate-500 text-sm">加载个人资料…</p>
+          <div x-show="profilePage.loading" class="surface p-12 text-center">
+            <div class="inline-block w-9 h-9 border-4 border-gov-200 border-t-gov-600 rounded-full animate-spin"></div>
+            <p class="mt-3 text-slate-500 text-[13px]">加载个人资料…</p>
           </div>
 
           <!-- 内容区（x-if 确保子元素表达式不提前求值） -->
@@ -600,27 +778,28 @@
           <div class="space-y-5">
 
             <!-- 区块A：账户信息卡片 -->
-            <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-6">
+            <div class="surface p-6">
               <div class="flex items-center gap-5">
-                <!-- 大头像 -->
-                <div class="w-16 h-16 rounded-full bg-gradient-to-br from-gov-500 to-gov-700 flex items-center justify-center text-white text-2xl font-bold shadow-md shrink-0">
+                <div class="w-16 h-16 rounded-[18px] bg-gradient-to-br from-gov-500 to-gov-700 ring-1 ring-inset ring-white/30 flex items-center justify-center text-white text-2xl font-bold shadow-accent shrink-0">
                   <span x-text="profilePage.user.name ? profilePage.user.name.charAt(0).toUpperCase() : '?'"></span>
                 </div>
                 <div class="flex-1 min-w-0">
                   <h2 class="text-lg font-bold text-slate-800 truncate" x-text="profilePage.user.name || '(未命名)'"></h2>
-                  <div class="flex flex-wrap items-center gap-2 mt-1 text-sm text-slate-500">
-                    <span class="px-2 py-0.5 rounded-md text-xs font-medium"
-                      :class="profilePage.user.user_type === 'enterprise' ? 'bg-gov-50 text-gov-700' : 'bg-amber-50 text-amber-700'"
-                      x-text="profilePage.user.user_type === 'enterprise' ? '🏢 企业用户' : '👤 个人用户'"></span>
-                    <span x-show="profilePage.user.phone" x-text="'📱 ' + profilePage.user.phone"></span>
-                    <span x-show="profilePage.user.email" x-text="'📧 ' + profilePage.user.email"></span>
+                  <div class="flex flex-wrap items-center gap-2 mt-1 text-[13px] text-slate-500">
+                    <span class="px-2 py-0.5 rounded-md text-xs font-medium inline-flex items-center gap-1"
+                      :class="profilePage.user.user_type === 'enterprise' ? 'bg-gov-50 text-gov-700' : 'bg-amber-50 text-amber-700'">
+                      <svg class="icon" x-show="profilePage.user.user_type === 'enterprise'"><use href="#i-building"/></svg>
+                      <svg class="icon" x-show="profilePage.user.user_type !== 'enterprise'"><use href="#i-user"/></svg>
+                      <span x-text="profilePage.user.user_type === 'enterprise' ? '企业用户' : '个人用户'"></span>
+                    </span>
+                    <span x-show="profilePage.user.phone" class="inline-flex items-center gap-1"><svg class="icon"><use href="#i-phone"/></svg><span x-text="profilePage.user.phone"></span></span>
+                    <span x-show="profilePage.user.email" class="inline-flex items-center gap-1"><svg class="icon"><use href="#i-mail"/></svg><span x-text="profilePage.user.email"></span></span>
                   </div>
                 </div>
-                <!-- 画像完整度 -->
                 <div class="text-center shrink-0 hidden sm:block">
-                  <div class="w-16 h-16 rounded-full border-4 flex items-center justify-center text-lg font-bold"
+                  <div class="w-16 h-16 rounded-full border-4 flex items-center justify-center text-lg font-bold font-display tnum"
                     :class="profilePage.completeness >= 80 ? 'border-emerald-400 text-emerald-600' : profilePage.completeness >= 50 ? 'border-amber-400 text-amber-600' : 'border-red-300 text-red-500'"
-                    :style="'background: conic-gradient(' + (profilePage.completeness >= 80 ? '#059669' : profilePage.completeness >= 50 ? '#d97706' : '#ef4444') + ' ' + profilePage.completeness + '%, #e2e8f0 0)'">
+                    :style="'background: conic-gradient(' + (profilePage.completeness >= 80 ? '#059669' : profilePage.completeness >= 50 ? '#d97706' : '#ef4444') + ' ' + profilePage.completeness + '%, #e6ebf3 0)'">
                     <span x-text="profilePage.completeness + '%'"></span>
                   </div>
                   <p class="text-xs text-slate-400 mt-1">完整度</p>
@@ -629,20 +808,21 @@
             </div>
 
             <!-- 区块B：画像数据 -->
-            <div class="bg-white rounded-2xl ring-1 ring-slate-200 p-6">
+            <div class="surface p-6">
               <div class="flex items-center justify-between mb-4">
-                <h3 class="text-base font-bold flex items-center gap-2">
-                  <span class="w-1.5 h-5 rounded bg-gov-600"></span>
+                <h3 class="text-[15px] font-bold flex items-center gap-2">
+                  <span class="w-1 h-4 rounded bg-gov-600"></span>
                   <span x-text="profilePage.user.user_type === 'enterprise' ? '企业画像' : '个人画像'"></span>
                 </h3>
                 <template x-if="!profilePage.editing && profilePage.activeProfile">
-                  <button @click="startEdit()" class="px-3 py-1.5 rounded-lg bg-gov-50 text-gov-700 text-sm font-medium hover:bg-gov-100 transition">✏️ 编辑</button>
+                  <button @click="startEdit()" class="px-3 py-1.5 rounded-md bg-gov-50 text-gov-700 text-[13px] font-medium hover:bg-gov-100 btn-press transition inline-flex items-center gap-1"><svg class="icon"><use href="#i-pencil"/></svg>编辑</button>
                 </template>
                 <template x-if="profilePage.editing">
                   <div class="flex gap-2">
-                    <button @click="cancelEdit()" class="px-3 py-1.5 rounded-lg ring-1 ring-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition">取消</button>
-                    <button @click="saveProfile()" :disabled="profilePage.saving" class="px-3 py-1.5 rounded-lg bg-gov-600 text-white text-sm font-medium hover:bg-gov-700 disabled:opacity-50 transition">
-                      <span x-show="!profilePage.saving">💾 保存</span>
+                    <button @click="cancelEdit()" class="px-3 py-1.5 rounded-md ring-1 ring-slate-200 text-slate-600 text-[13px] hover:bg-slate-50 btn-press transition">取消</button>
+                    <button @click="saveProfile()" :disabled="profilePage.saving" class="px-3 py-1.5 rounded-md bg-gov-600 text-white text-[13px] font-medium hover:bg-gov-700 disabled:opacity-50 btn-press transition inline-flex items-center gap-1">
+                      <svg class="icon"><use href="#i-save"/></svg>
+                      <span x-show="!profilePage.saving">保存</span>
                       <span x-show="profilePage.saving">保存中…</span>
                     </button>
                   </div>
@@ -655,7 +835,7 @@
                   <template x-for="(p, i) in profilePage.profiles" :key="p.enterprise_id || p.individual_id">
                     <button @click="selectProfile(i)"
                       :class="profilePage.activeProfile === p ? 'ring-gov-500 bg-gov-50' : 'ring-slate-200 hover:bg-slate-50'"
-                      class="px-3 py-1.5 rounded-lg ring-1 text-sm transition"
+                      class="px-3 py-1.5 rounded-md ring-1 text-[13px] btn-press transition"
                       x-text="p.name || ('画像 #' + (i+1))"></button>
                   </template>
                 </div>
@@ -664,37 +844,35 @@
               <!-- 无画像 -->
               <template x-if="!profilePage.activeProfile">
                 <div class="text-center py-8">
-                  <div class="text-4xl mb-2">📝</div>
-                  <p class="text-slate-500 mb-4">暂无画像数据，创建画像以获得更精准的政策匹配</p>
-                  <button @click="createProfile()" class="px-5 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium transition">创建画像</button>
+                  <div class="w-12 h-12 mx-auto rounded-xl bg-gov-50 text-gov-500 flex items-center justify-center mb-2"><svg class="icon icon-lg"><use href="#i-doc"/></svg></div>
+                  <p class="text-slate-500 mb-4">暂无画像，创建后可获得更精准的匹配</p>
+                  <button @click="createProfile()" class="px-5 py-2.5 rounded-lg bg-gov-600 hover:bg-gov-700 text-white font-medium btn-press transition shadow-accent">创建画像</button>
                 </div>
               </template>
 
               <!-- 企业画像（只读/编辑） -->
               <template x-if="profilePage.activeProfile && profilePage.user.user_type === 'enterprise'">
                 <div>
-                  <!-- 只读 -->
-                  <div x-show="!profilePage.editing" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+                  <div x-show="!profilePage.editing" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-[13px]">
                     <div><span class="text-slate-400">企业名称</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.name || '—'"></p></div>
-                    <div><span class="text-slate-400">信用代码</span><p class="font-medium text-slate-800 mt-0.5 font-mono text-xs" x-text="profilePage.activeProfile.credit_code || '—'"></p></div>
+                    <div><span class="text-slate-400">信用代码</span><p class="font-medium text-slate-800 mt-0.5 font-mono text-xs tnum" x-text="profilePage.activeProfile.credit_code || '—'"></p></div>
                     <div><span class="text-slate-400">法人代表</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.legal_rep || '—'"></p></div>
-                    <div><span class="text-slate-400">注册资本</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.reg_capital ? (profilePage.activeProfile.reg_capital / 10000) + ' 万元' : '—'"></p></div>
-                    <div><span class="text-slate-400">成立日期</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.establish_date || '—'"></p></div>
-                    <div><span class="text-slate-400">经营年限</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.operating_years != null ? profilePage.activeProfile.operating_years + ' 年' : '—'"></p></div>
+                    <div><span class="text-slate-400">注册资本</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.reg_capital ? (profilePage.activeProfile.reg_capital / 10000) + ' 万元' : '—'"></p></div>
+                    <div><span class="text-slate-400">成立日期</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.establish_date || '—'"></p></div>
+                    <div><span class="text-slate-400">经营年限</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.operating_years != null ? profilePage.activeProfile.operating_years + ' 年' : '—'"></p></div>
                     <div><span class="text-slate-400">注册地址</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.reg_address || '—'"></p></div>
                     <div><span class="text-slate-400">行业</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.industry_name || profilePage.activeProfile.industry_code || '—'"></p></div>
                     <div><span class="text-slate-400">行业标签</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.industry_tags, ', ')"></p></div>
                     <div><span class="text-slate-400">营收区间</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.revenue_estimate || '—'"></p></div>
-                    <div><span class="text-slate-400">员工人数</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.employee_count != null ? profilePage.activeProfile.employee_count + ' 人' : '—'"></p></div>
+                    <div><span class="text-slate-400">员工人数</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.employee_count != null ? profilePage.activeProfile.employee_count + ' 人' : '—'"></p></div>
                     <div><span class="text-slate-400">企业规模</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.scale_level || '—'"></p></div>
                     <div><span class="text-slate-400">资质认定</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.qualifications, ', ')"></p></div>
-                    <div><span class="text-slate-400">发明专利</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.invention_patents != null ? profilePage.activeProfile.invention_patents + ' 件' : '—'"></p></div>
+                    <div><span class="text-slate-400">发明专利</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.invention_patents != null ? profilePage.activeProfile.invention_patents + ' 件' : '—'"></p></div>
                     <div><span class="text-slate-400">研发占比</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.rd_ratio || '—'"></p></div>
                     <div><span class="text-slate-400">经营范围</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.business_scope_detail || '—'"></p></div>
                   </div>
-                  <!-- 编辑模式 -->
                   <div x-show="profilePage.editing" class="space-y-3 max-w-2xl">
-                    <p class="text-xs text-slate-400">以下为补充信息（工商同步字段不可修改）</p>
+                    <p class="text-xs text-slate-400">工商同步字段不可修改，仅可补充以下信息</p>
                     <div class="field"><label>营收区间</label>
                       <select x-model="profilePage.editForm.revenue_estimate">
                         <option value="">不填</option>
@@ -702,7 +880,7 @@
                       </select>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
-                      <div class="field"><label>员工人数</label><input type="number" x-model="profilePage.editForm.employee_count"></div>
+                      <div class="field"><label>员工人数</label><input type="number" x-model="profilePage.editForm.employee_count" class="tnum"></div>
                       <div class="field"><label>企业规模</label>
                         <select x-model="profilePage.editForm.scale_level">
                           <option value="">不填</option>
@@ -712,7 +890,7 @@
                     </div>
                     <div class="field"><label>资质认定</label><input x-model="profilePage.editForm.qualifications_str" placeholder="逗号分隔：高新技术企业"></div>
                     <div class="grid grid-cols-2 gap-3">
-                      <div class="field"><label>发明专利数</label><input type="number" x-model="profilePage.editForm.invention_patents"></div>
+                      <div class="field"><label>发明专利数</label><input type="number" x-model="profilePage.editForm.invention_patents" class="tnum"></div>
                       <div class="field"><label>研发占比</label><input x-model="profilePage.editForm.rd_ratio" placeholder="5-8%"></div>
                     </div>
                     <div class="field"><label>经营范围补充</label><input x-model="profilePage.editForm.business_scope_detail"></div>
@@ -723,11 +901,10 @@
               <!-- 个人画像（只读/编辑） -->
               <template x-if="profilePage.activeProfile && profilePage.user.user_type === 'individual'">
                 <div>
-                  <!-- 只读 -->
-                  <div x-show="!profilePage.editing" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+                  <div x-show="!profilePage.editing" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-[13px]">
                     <div><span class="text-slate-400">姓名</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.name || '—'"></p></div>
                     <div><span class="text-slate-400">性别</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.gender || '—'"></p></div>
-                    <div><span class="text-slate-400">年龄</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.age != null ? profilePage.activeProfile.age + ' 岁' : '—'"></p></div>
+                    <div><span class="text-slate-400">年龄</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.age != null ? profilePage.activeProfile.age + ' 岁' : '—'"></p></div>
                     <div><span class="text-slate-400">户籍</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.hukou_region_name || '—'"></p></div>
                     <div><span class="text-slate-400">现居地</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.current_region_name || '—'"></p></div>
                     <div><span class="text-slate-400">学历</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.education || '—'"></p></div>
@@ -735,19 +912,17 @@
                     <div><span class="text-slate-400">专业</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.major || '—'"></p></div>
                     <div><span class="text-slate-400">就业状态</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.employment_status || '—'"></p></div>
                     <div><span class="text-slate-400">工作单位</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.employer_name || '—'"></p></div>
-                    <div><span class="text-slate-400">月收入</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.monthly_income != null ? profilePage.activeProfile.monthly_income + ' 元' : '—'"></p></div>
-                    <div><span class="text-slate-400">年收入</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.annual_income != null ? profilePage.activeProfile.annual_income + ' 元' : '—'"></p></div>
-                    <div><span class="text-slate-400">社保年限</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.social_security_years != null ? profilePage.activeProfile.social_security_years + ' 年' : '—'"></p></div>
+                    <div><span class="text-slate-400">月收入</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.monthly_income != null ? profilePage.activeProfile.monthly_income + ' 元' : '—'"></p></div>
+                    <div><span class="text-slate-400">年收入</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.annual_income != null ? profilePage.activeProfile.annual_income + ' 元' : '—'"></p></div>
+                    <div><span class="text-slate-400">社保年限</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="profilePage.activeProfile.social_security_years != null ? profilePage.activeProfile.social_security_years + ' 年' : '—'"></p></div>
                     <div><span class="text-slate-400">婚姻状况</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.marital_status || '—'"></p></div>
                     <div><span class="text-slate-400">住房类型</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.housing_type || '—'"></p></div>
                     <div><span class="text-slate-400">本市有自有住房</span><p class="font-medium text-slate-800 mt-0.5" x-text="profilePage.activeProfile.has_house_in_city ? '是' : '否'"></p></div>
                     <div><span class="text-slate-400">特殊身份</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.special_identities, ', ')"></p></div>
                     <div><span class="text-slate-400">职称/技能证书</span><p class="font-medium text-slate-800 mt-0.5" x-text="safeJoin(profilePage.activeProfile.professional_titles, ', ')"></p></div>
                   </div>
-                  <!-- 编辑模式 -->
                   <div x-show="profilePage.editing" class="space-y-4 max-w-2xl">
-                    <!-- 基本信息 -->
-                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">基本信息</p>
+                    <p class="text-xs text-slate-500 font-semibold flex items-center gap-2"><span class="w-1 h-3 rounded bg-gov-400"></span>基本信息</p>
                     <div class="grid grid-cols-2 gap-3">
                       <div class="field"><label>姓名</label><input x-model="profilePage.editForm.name"></div>
                       <div class="field"><label>性别</label>
@@ -757,7 +932,7 @@
                       </div>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
-                      <div class="field"><label>年龄</label><input type="number" x-model="profilePage.editForm.age"></div>
+                      <div class="field"><label>年龄</label><input type="number" x-model="profilePage.editForm.age" class="tnum"></div>
                       <div class="field"><label>学历</label>
                         <select x-model="profilePage.editForm.education"><option value="">不填</option>
                           <template x-for="o in educationOptions" :key="o"><option :value="o" x-text="o"></option></template>
@@ -768,8 +943,7 @@
                       <div class="field"><label>毕业院校</label><input x-model="profilePage.editForm.graduation_school"></div>
                       <div class="field"><label>专业</label><input x-model="profilePage.editForm.major"></div>
                     </div>
-                    <!-- 地区 -->
-                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">地区信息</p>
+                    <p class="text-xs text-slate-500 font-semibold flex items-center gap-2"><span class="w-1 h-3 rounded bg-gov-400"></span>地区信息</p>
                     <div class="grid grid-cols-2 gap-3">
                       <div class="field"><label>户籍（市）</label>
                         <select x-model="profilePage.editForm.hukou_region_code"><option value="">不填</option>
@@ -782,8 +956,7 @@
                         </select>
                       </div>
                     </div>
-                    <!-- 就业 -->
-                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">就业信息</p>
+                    <p class="text-xs text-slate-500 font-semibold flex items-center gap-2"><span class="w-1 h-3 rounded bg-gov-400"></span>就业信息</p>
                     <div class="field"><label>就业状态</label>
                       <select x-model="profilePage.editForm.employment_status"><option value="">不填</option>
                         <template x-for="o in employmentOptions" :key="o.v"><option :value="o.v" x-text="o.l"></option></template>
@@ -791,35 +964,33 @@
                     </div>
                     <div class="field"><label>工作单位</label><input x-model="profilePage.editForm.employer_name"></div>
                     <div class="grid grid-cols-2 gap-3">
-                      <div class="field"><label>月收入(元)</label><input type="number" x-model="profilePage.editForm.monthly_income"></div>
-                      <div class="field"><label>年收入(元)</label><input type="number" x-model="profilePage.editForm.annual_income"></div>
+                      <div class="field"><label>月收入(元)</label><input type="number" x-model="profilePage.editForm.monthly_income" class="tnum"></div>
+                      <div class="field"><label>年收入(元)</label><input type="number" x-model="profilePage.editForm.annual_income" class="tnum"></div>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
-                      <div class="field"><label>社保年限</label><input type="number" x-model="profilePage.editForm.social_security_years"></div>
+                      <div class="field"><label>社保年限</label><input type="number" x-model="profilePage.editForm.social_security_years" class="tnum"></div>
                       <div class="field"><label>婚姻状况</label>
                         <select x-model="profilePage.editForm.marital_status"><option value="">不填</option>
                           <template x-for="o in maritalOptions" :key="o"><option :value="o" x-text="o"></option></template>
                         </select>
                       </div>
                     </div>
-                    <!-- 住房 -->
-                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">住房信息</p>
+                    <p class="text-xs text-slate-500 font-semibold flex items-center gap-2"><span class="w-1 h-3 rounded bg-gov-400"></span>住房信息</p>
                     <div class="grid grid-cols-2 gap-3 items-end">
                       <div class="field"><label>住房类型</label>
                         <select x-model="profilePage.editForm.housing_type"><option value="">不填</option>
                           <template x-for="o in housingOptions" :key="o.v"><option :value="o.v" x-text="o.l"></option></template>
                         </select>
                       </div>
-                      <label class="flex items-center gap-2 pb-2 text-sm">
+                      <label class="flex items-center gap-2 pb-2 text-[13px]">
                         <input type="checkbox" x-model="profilePage.editForm.has_house_in_city" class="w-4 h-4 rounded accent-gov-600">
                         <span>本市有自有住房</span>
                       </label>
                     </div>
-                    <!-- 其他 -->
-                    <p class="text-xs text-slate-400 font-semibold uppercase tracking-wide">其他信息</p>
+                    <p class="text-xs text-slate-500 font-semibold flex items-center gap-2"><span class="w-1 h-3 rounded bg-gov-400"></span>其他信息</p>
                     <div class="field"><label>特殊身份</label><input x-model="profilePage.editForm.special_identities_str" placeholder="逗号分隔：应届毕业生,退役军人"></div>
                     <div class="field"><label>职称</label><input x-model="profilePage.editForm.professional_titles_str" placeholder="逗号分隔：高级工程师,经济师"></div>
-                    <label class="flex items-center gap-2 text-sm">
+                    <label class="flex items-center gap-2 text-[13px]">
                       <input type="checkbox" x-model="profilePage.editForm.has_children" class="w-4 h-4 rounded accent-gov-600">
                       <span>有子女</span>
                     </label>
@@ -830,9 +1001,9 @@
 
             <!-- 区块C：快捷操作 -->
             <div class="flex flex-wrap gap-3">
-              <button @click="switchTab('match')" class="px-4 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white text-sm font-medium transition">🔍 去匹配政策</button>
-              <button @click="switchTab('chat')" class="px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 text-sm font-medium hover:bg-slate-50 transition">💬 智能助手</button>
-              <button @click="doLogout()" class="px-4 py-2.5 rounded-xl ring-1 ring-red-200 text-red-500 text-sm font-medium hover:bg-red-50 transition">🚪 登出</button>
+              <button @click="switchTab('match')" class="px-4 py-2.5 rounded-lg bg-gov-600 hover:bg-gov-700 text-white text-[13px] font-medium btn-press transition shadow-accent inline-flex items-center gap-1.5"><svg class="icon"><use href="#i-search"/></svg>去匹配政策</button>
+              <button @click="switchTab('chat')" class="px-4 py-2.5 rounded-lg ring-1 ring-slate-200 text-slate-600 text-[13px] font-medium hover:bg-slate-50 btn-press transition inline-flex items-center gap-1.5"><svg class="icon"><use href="#i-chat"/></svg>智能助手</button>
+              <button @click="doLogout()" class="px-4 py-2.5 rounded-lg ring-1 ring-red-200 text-red-500 text-[13px] font-medium hover:bg-red-50 btn-press transition inline-flex items-center gap-1.5"><svg class="icon"><use href="#i-logout"/></svg>登出</button>
             </div>
           </div>
           </template>
@@ -842,18 +1013,16 @@
 
   </main>
 
-  <!-- ============ 政策详情弹窗（大弹窗 + 政策解读/政策原文 双 Tab） ============ -->
-  <div x-show="policyModal.open" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40"
+  <!-- ============ 政策详情弹窗（政策解读/政策原文 双 Tab） ============ -->
+  <div x-show="policyModal.open" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
     @click.self="policyModal.open = false" x-cloak>
-    <div class="bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto">
+    <div class="bg-white rounded-xl shadow-pop max-w-5xl w-full max-h-[90vh] overflow-y-auto">
       <template x-if="policyModal.data">
         <div class="p-6">
-          <!-- 标题 + 关闭 -->
           <div class="flex items-start justify-between gap-3 mb-3">
             <h2 class="text-xl font-bold text-slate-800" x-text="policyModal.data.title"></h2>
-            <button @click="policyModal.open = false" class="text-slate-400 hover:text-slate-600 text-xl leading-none shrink-0">✕</button>
+            <button @click="policyModal.open = false" class="text-slate-400 hover:text-slate-600 hover:bg-slate-100 w-8 h-8 rounded-lg flex items-center justify-center btn-press transition shrink-0"><svg class="icon icon-lg"><use href="#i-x"/></svg></button>
           </div>
-          <!-- 元数据徽章 -->
           <div class="flex flex-wrap gap-2 text-xs mb-4">
             <template x-for="(t, i) in (policyModal.data.policy_types || [])" :key="i">
               <span class="px-2 py-0.5 rounded bg-gov-50 text-gov-700 font-medium" x-text="t"></span>
@@ -865,46 +1034,42 @@
             <span x-show="policyModal.data.publish_date" class="px-2 py-0.5 rounded bg-slate-100 text-slate-500" x-text="'发布于 ' + policyModal.data.publish_date"></span>
           </div>
 
-          <!-- Tab 切换 -->
-          <div class="inline-flex rounded-xl bg-slate-100 p-1 mb-5 text-sm">
-            <button @click="policyModal.detailTab = 'explain'" :class="policyModal.detailTab === 'explain' ? 'bg-white shadow text-gov-700' : 'text-slate-500'" class="px-4 py-1.5 rounded-lg font-medium">📊 政策解读</button>
-            <button @click="policyModal.detailTab = 'source'" :class="policyModal.detailTab === 'source' ? 'bg-white shadow text-gov-700' : 'text-slate-500'" class="px-4 py-1.5 rounded-lg font-medium">📄 政策原文</button>
+          <div class="seg mb-5">
+            <button @click="policyModal.detailTab = 'explain'" :class="policyModal.detailTab === 'explain' ? 'is-active' : ''" class="seg-btn"><svg class="icon"><use href="#i-chart"/></svg>政策解读</button>
+            <button @click="policyModal.detailTab = 'source'" :class="policyModal.detailTab === 'source' ? 'is-active' : ''" class="seg-btn"><svg class="icon"><use href="#i-doc"/></svg>政策原文</button>
           </div>
 
-          <!-- ===== 政策解读 ===== -->
+          <!-- 政策解读 -->
           <div x-show="policyModal.detailTab === 'explain'">
             <template x-if="!policyModal.view">
-              <div class="text-center py-12 text-slate-400 text-sm">该政策尚未完成结构化解读，可切到「政策原文」查看全文。</div>
+              <div class="text-center py-12 text-slate-400 text-[13px]">该政策尚未完成结构化解读，可切到「政策原文」查看全文。</div>
             </template>
             <template x-if="policyModal.view">
               <div class="grid gap-4">
-                <!-- 支持内容（突出） -->
                 <template x-if="policyModal.view.support">
-                  <div class="rounded-2xl ring-1 ring-gov-200 bg-gov-50 p-4">
+                  <div class="rounded-lg ring-1 ring-gov-200 bg-gov-50 p-4">
                     <div class="text-xs text-gov-600 mb-1 font-medium">支持内容</div>
-                    <div class="text-2xl font-bold text-gov-700" x-text="policyModal.view.support.amount || policyModal.view.support.desc || policyModal.view.support.type || '—'"></div>
-                    <div class="flex flex-wrap gap-x-5 gap-y-1 mt-2 text-sm text-slate-500">
+                    <div class="text-2xl font-bold text-gov-700 font-display tnum" x-text="policyModal.view.support.amount || policyModal.view.support.desc || policyModal.view.support.type || '—'"></div>
+                    <div class="flex flex-wrap gap-x-5 gap-y-1 mt-2 text-[13px] text-slate-500">
                       <span x-show="policyModal.view.support.type && policyModal.view.support.amount" x-text="'类型：' + policyModal.view.support.type"></span>
                       <span x-show="policyModal.view.support.duration" x-text="'期限：' + policyModal.view.support.duration"></span>
                     </div>
                   </div>
                 </template>
-                <!-- 申报条件 -->
                 <template x-if="policyModal.view.reqs.length">
-                  <div class="rounded-2xl ring-1 ring-slate-200 p-4">
+                  <div class="surface p-4">
                     <div class="text-xs text-slate-500 mb-2 font-medium">申报条件</div>
-                    <div class="grid sm:grid-cols-2 gap-x-5 gap-y-2 text-sm">
+                    <div class="grid sm:grid-cols-2 gap-x-5 gap-y-2 text-[13px]">
                       <template x-for="(it, i) in policyModal.view.reqs" :key="i">
                         <div class="flex gap-2"><span class="text-slate-400 shrink-0" x-text="it.label + '：'"></span><span class="text-slate-700" x-text="it.text"></span></div>
                       </template>
                     </div>
                   </div>
                 </template>
-                <!-- 适用范围（行业 + 地区） -->
                 <template x-if="policyModal.view.industry || policyModal.view.region">
-                  <div class="rounded-2xl ring-1 ring-slate-200 p-4">
+                  <div class="surface p-4">
                     <div class="text-xs text-slate-500 mb-2 font-medium">适用范围</div>
-                    <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+                    <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px]">
                       <template x-if="policyModal.view.industry">
                         <div class="flex flex-wrap items-center gap-1.5">
                           <span class="text-slate-400">行业：</span>
@@ -918,16 +1083,15 @@
                     </div>
                   </div>
                 </template>
-                <!-- 申报信息 -->
                 <template x-if="policyModal.view.appInfo">
-                  <div class="rounded-2xl ring-1 ring-slate-200 p-4">
+                  <div class="surface p-4">
                     <div class="text-xs text-slate-500 mb-2 font-medium">申报信息</div>
-                    <div class="grid sm:grid-cols-2 gap-x-5 gap-y-2 text-sm">
-                      <div x-show="policyModal.view.appInfo.deadline" class="flex gap-2"><span class="text-slate-400 shrink-0">截止日期：</span><span class="text-slate-700" x-text="policyModal.view.appInfo.deadline"></span></div>
+                    <div class="grid sm:grid-cols-2 gap-x-5 gap-y-2 text-[13px]">
+                      <div x-show="policyModal.view.appInfo.deadline" class="flex gap-2"><span class="text-slate-400 shrink-0">截止日期：</span><span class="text-slate-700 tnum" x-text="policyModal.view.appInfo.deadline"></span></div>
                       <div x-show="policyModal.view.appInfo.dept" class="flex gap-2"><span class="text-slate-400 shrink-0">受理部门：</span><span class="text-slate-700" x-text="policyModal.view.appInfo.dept"></span></div>
                       <div x-show="policyModal.view.appInfo.method" class="flex gap-2"><span class="text-slate-400 shrink-0">申报方式：</span><span class="text-slate-700" x-text="policyModal.view.appInfo.method"></span></div>
                     </div>
-                    <div x-show="policyModal.view.appInfo.materials.length" class="mt-2 text-sm">
+                    <div x-show="policyModal.view.appInfo.materials.length" class="mt-2 text-[13px]">
                       <span class="text-slate-400">所需材料：</span>
                       <template x-for="(m, i) in policyModal.view.appInfo.materials" :key="i">
                         <span class="inline-block px-1.5 py-0.5 mr-1 mb-1 rounded bg-slate-100 text-slate-600 text-xs" x-text="m"></span>
@@ -935,29 +1099,27 @@
                     </div>
                   </div>
                 </template>
-                <!-- 全空兜底 -->
                 <template x-if="!(policyModal.view.support || policyModal.view.reqs.length || policyModal.view.industry || policyModal.view.region || policyModal.view.appInfo)">
-                  <div class="text-center py-8 text-slate-400 text-sm">暂无可展示的解读内容，可切到「政策原文」查看全文。</div>
+                  <div class="text-center py-8 text-slate-400 text-[13px]">暂无可展示的解读内容，可切到「政策原文」查看全文。</div>
                 </template>
               </div>
             </template>
           </div>
 
-          <!-- ===== 政策原文 ===== -->
+          <!-- 政策原文 -->
           <div x-show="policyModal.detailTab === 'source'">
-            <div x-show="policyModal.data.source_url" class="flex items-center gap-2 mb-3 text-sm">
-              <span class="text-slate-500">📍 原文来源：</span>
+            <div x-show="policyModal.data.source_url" class="flex items-center gap-2 mb-3 text-[13px]">
+              <span class="text-slate-500 inline-flex items-center gap-1"><svg class="icon"><use href="#i-pin"/></svg>原文来源：</span>
               <a :href="policyModal.data.source_url" target="_blank" rel="noopener" class="text-gov-600 hover:text-gov-700 underline break-all" x-text="policyModal.data.source_url"></a>
             </div>
-            <p x-show="!policyModal.data.source_url" class="text-sm text-slate-400 mb-3">📍 暂无原文来源链接。</p>
-            <div x-show="policyModal.data.content_text" class="text-sm text-slate-700 leading-relaxed bg-slate-50 rounded-xl p-4 whitespace-pre-wrap max-h-[60vh] overflow-y-auto" x-text="policyModal.data.content_text"></div>
-            <p x-show="!policyModal.data.content_text" class="text-sm text-slate-400 text-center py-8">暂无原文正文。</p>
+            <p x-show="!policyModal.data.source_url" class="text-[13px] text-slate-400 mb-3 inline-flex items-center gap-1"><svg class="icon"><use href="#i-pin"/></svg>暂无原文来源链接。</p>
+            <div x-show="policyModal.data.content_text" class="text-[13px] text-slate-700 leading-relaxed bg-slate-50 rounded-lg p-4 whitespace-pre-wrap max-h-[60vh] overflow-y-auto" x-text="policyModal.data.content_text"></div>
+            <p x-show="!policyModal.data.content_text" class="text-[13px] text-slate-400 text-center py-8">暂无原文正文。</p>
           </div>
 
-          <!-- 底部：问 AI 资格 -->
           <button @click="askEligibility(policyModal.data)"
-            class="mt-5 w-full px-4 py-2.5 rounded-xl bg-gov-600 text-white text-sm font-medium hover:bg-gov-700 transition">
-            🤔 问我符不符合这条政策
+            class="mt-5 w-full px-4 py-2.5 rounded-lg bg-gov-600 text-white text-[13px] font-medium hover:bg-gov-700 btn-press transition shadow-accent inline-flex items-center justify-center gap-1.5">
+            <svg class="icon"><use href="#i-question"/></svg>问我符不符合这条政策
           </button>
         </div>
       </template>
@@ -965,17 +1127,17 @@
   </div>
 
   <!-- ============ 登录/注册弹窗 ============ -->
-  <div x-show="authModal.open" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40"
+  <div x-show="authModal.open" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
     @click.self="closeAuthModal()" x-cloak>
-    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full">
+    <div class="bg-white rounded-xl shadow-pop max-w-md w-full">
       <div class="p-6">
         <div class="flex items-center justify-between mb-4">
           <h2 class="text-lg font-bold text-slate-800" x-text="authModal.mode === 'login' ? '登录' : '注册'"></h2>
-          <button @click="closeAuthModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">✕</button>
+          <button @click="closeAuthModal()" class="text-slate-400 hover:text-slate-600 hover:bg-slate-100 w-8 h-8 rounded-lg flex items-center justify-center btn-press transition"><svg class="icon icon-lg"><use href="#i-x"/></svg></button>
         </div>
-        <div class="inline-flex rounded-xl bg-slate-100 p-1 mb-4 text-sm">
-          <button @click="authModal.mode = 'login'" :class="authModal.mode === 'login' ? 'bg-white shadow text-gov-700' : 'text-slate-500'" class="px-4 py-1.5 rounded-lg font-medium">登录</button>
-          <button @click="authModal.mode = 'register'" :class="authModal.mode === 'register' ? 'bg-white shadow text-gov-700' : 'text-slate-500'" class="px-4 py-1.5 rounded-lg font-medium">注册</button>
+        <div class="seg mb-4">
+          <button @click="authModal.mode = 'login'" :class="authModal.mode === 'login' ? 'is-active' : ''" class="seg-btn">登录</button>
+          <button @click="authModal.mode = 'register'" :class="authModal.mode === 'register' ? 'is-active' : ''" class="seg-btn">注册</button>
         </div>
         <div class="space-y-3">
           <div class="field"><label>手机号 / 邮箱</label><input x-model="authModal.account" placeholder="13800138000 或 you@example.com" @keydown.enter="submitAuth()"></div>
@@ -985,14 +1147,14 @@
               <div class="field"><label>名称（选填）</label><input x-model="authModal.name" placeholder="企业名或姓名"></div>
               <div class="field"><label>账号类型</label>
                 <select x-model="authModal.userType">
-                  <option value="individual">👤 个人</option>
-                  <option value="enterprise">🏢 企业</option>
+                  <option value="individual">个人</option>
+                  <option value="enterprise">企业</option>
                 </select>
               </div>
             </div>
           </template>
           <button @click="submitAuth()" :disabled="authModal.loading"
-            class="w-full bg-gov-600 hover:bg-gov-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-xl transition">
+            class="w-full bg-gov-600 hover:bg-gov-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-lg btn-press transition shadow-accent">
             <span x-show="!authModal.loading" x-text="authModal.mode === 'login' ? '登录' : '注册'"></span>
             <span x-show="authModal.loading">处理中…</span>
           </button>
@@ -1003,42 +1165,40 @@
   </div>
 
   <!-- ============ 匿名引导弹窗 ============ -->
-  <div x-show="anonHint.shown" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40"
+  <div x-show="anonHint.shown" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
     @click.self="anonHint.shown = false" x-cloak>
-    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 text-center">
-      <div class="text-4xl mb-2">💡</div>
-      <h2 class="text-lg font-bold text-slate-800 mb-2">登录后回答更精准</h2>
-      <p class="text-sm text-slate-500 mb-5">您当前以匿名身份使用。登录并完善画像后，匹配与对话结果将更准确，并自动保存到您的账号。</p>
+    <div class="bg-white rounded-xl shadow-pop max-w-md w-full p-6 text-center">
+      <div class="w-12 h-12 mx-auto rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center mb-2"><svg class="icon icon-lg"><use href="#i-bulb"/></svg></div>
+      <h2 class="text-lg font-bold text-slate-800 mb-2">登录后结果更精准</h2>
+      <p class="text-[13px] text-slate-500 mb-5">当前为匿名使用。登录并完善画像后，匹配与对话结果更准确，并自动保存到账号。</p>
       <div class="flex gap-2">
-        <button @click="anonHint.shown = false" class="flex-1 px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 text-sm">先逛逛</button>
-        <button @click="anonHint.shown = false; openAuthModal('login')" class="flex-1 px-4 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium text-sm">去登录</button>
+        <button @click="anonHint.shown = false" class="flex-1 px-4 py-2.5 rounded-lg ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 btn-press transition text-[13px]">先逛逛</button>
+        <button @click="anonHint.shown = false; openAuthModal('login')" class="flex-1 px-4 py-2.5 rounded-lg bg-gov-600 hover:bg-gov-700 text-white font-medium btn-press transition text-[13px] shadow-accent">去登录</button>
       </div>
     </div>
   </div>
 
   <!-- ============ 工商信息预览弹窗（博查 AI） ============ -->
-  <div x-show="showLookupModal" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40"
+  <div x-show="showLookupModal" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
     @click.self="showLookupModal = false" x-cloak>
-    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+    <div class="bg-white rounded-xl shadow-pop max-w-2xl w-full max-h-[90vh] overflow-y-auto">
       <template x-if="lookupResult">
         <div class="p-6">
-          <!-- 标题 + 关闭 -->
           <div class="flex items-start justify-between gap-3 mb-1">
             <div>
               <h2 class="text-xl font-bold text-slate-800" x-text="lookupResult.name || '工商信息'"></h2>
-              <p class="text-xs text-slate-400 font-mono mt-0.5" x-show="lookupResult.credit_code" x-text="'统一社会信用代码：' + lookupResult.credit_code"></p>
+              <p class="text-xs text-slate-400 font-mono mt-0.5 tnum" x-show="lookupResult.credit_code" x-text="'统一社会信用代码：' + lookupResult.credit_code"></p>
             </div>
-            <button @click="showLookupModal = false" class="text-slate-400 hover:text-slate-600 text-xl leading-none shrink-0">✕</button>
+            <button @click="showLookupModal = false" class="text-slate-400 hover:text-slate-600 hover:bg-slate-100 w-8 h-8 rounded-lg flex items-center justify-center btn-press transition shrink-0"><svg class="icon icon-lg"><use href="#i-x"/></svg></button>
           </div>
           <p class="text-xs text-gov-600 mb-4">
             数据来源：博查 AI<span x-show="lookupResult.data_source === 'mock'">（示例数据，未接真实源）</span>
           </p>
 
-          <!-- 工商字段网格 -->
-          <div class="grid grid-cols-2 gap-x-5 gap-y-3 text-sm mb-4">
+          <div class="grid grid-cols-2 gap-x-5 gap-y-3 text-[13px] mb-4">
             <div><span class="text-slate-400">法定代表人</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.legal_rep || '—'"></p></div>
-            <div><span class="text-slate-400">注册资本</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.reg_capital ? (Math.round(lookupResult.reg_capital/10000) + ' 万元') : '—'"></p></div>
-            <div><span class="text-slate-400">成立日期</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.establish_date ? (lookupResult.establish_date + (lookupResult.operating_years != null ? '（' + lookupResult.operating_years + ' 年）' : '')) : '—'"></p></div>
+            <div><span class="text-slate-400">注册资本</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="lookupResult.reg_capital ? (Math.round(lookupResult.reg_capital/10000) + ' 万元') : '—'"></p></div>
+            <div><span class="text-slate-400">成立日期</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="lookupResult.establish_date ? (lookupResult.establish_date + (lookupResult.operating_years != null ? '（' + lookupResult.operating_years + ' 年）' : '')) : '—'"></p></div>
             <div><span class="text-slate-400">经营状态</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.enterprise_status || '—'"></p></div>
             <div class="col-span-2"><span class="text-slate-400">注册地址</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.reg_address || '—'"></p></div>
             <div class="col-span-2"><span class="text-slate-400">行业</span><p class="font-medium text-slate-800 mt-0.5">
@@ -1048,7 +1208,7 @@
               </template>
             </p></div>
             <div><span class="text-slate-400">企业规模</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.scale_level || '—'"></p></div>
-            <div><span class="text-slate-400">员工人数</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.employee_count != null ? lookupResult.employee_count + ' 人' : '—'"></p></div>
+            <div><span class="text-slate-400">员工人数</span><p class="font-medium text-slate-800 mt-0.5 tnum" x-text="lookupResult.employee_count != null ? lookupResult.employee_count + ' 人' : '—'"></p></div>
             <div class="col-span-2"><span class="text-slate-400">营收区间</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.revenue_estimate || '—'"></p></div>
             <template x-if="lookupResult.qualifications && lookupResult.qualifications.length">
               <div class="col-span-2"><span class="text-slate-400">资质认定</span>
@@ -1062,12 +1222,11 @@
             <div class="col-span-2" x-show="lookupResult.business_scope"><span class="text-slate-400">经营范围</span><p class="text-slate-700 mt-0.5 text-xs leading-relaxed" x-text="lookupResult.business_scope"></p></div>
           </div>
 
-          <p class="text-xs text-slate-400 mb-4">请核对以上信息，确认后将填入表单（规模/资质等补充项也会一并填入，可再修改）。</p>
+          <p class="text-xs text-slate-400 mb-4">核对以上信息后可填入表单，规模、资质等补充项一并写入，仍可修改。</p>
 
-          <!-- 操作按钮 -->
           <div class="flex gap-2">
-            <button @click="showLookupModal = false" class="flex-1 px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 text-sm">取消</button>
-            <button @click="applyLookup()" class="flex-1 px-4 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium text-sm">填入表单</button>
+            <button @click="showLookupModal = false" class="flex-1 px-4 py-2.5 rounded-lg ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 btn-press transition text-[13px]">取消</button>
+            <button @click="applyLookup()" class="flex-1 px-4 py-2.5 rounded-lg bg-gov-600 hover:bg-gov-700 text-white font-medium btn-press transition text-[13px] shadow-accent">填入表单</button>
           </div>
         </div>
       </template>
@@ -1078,12 +1237,35 @@
   <div class="fixed bottom-5 right-5 z-50 space-y-2">
     <template x-for="t in toasts" :key="t.id">
       <div :class="t.type === 'error' ? 'bg-red-600' : (t.type === 'success' ? 'bg-emerald-600' : 'bg-slate-800')"
-        class="text-white text-sm px-4 py-2.5 rounded-xl shadow-lg" x-text="t.msg" x-transition></div>
+        class="text-white text-[13px] px-4 py-2.5 rounded-lg shadow-pop" x-text="t.msg" x-transition></div>
     </template>
   </div>
 
-  <footer class="text-center text-xs text-slate-400 py-6">
-    福建省政策匹配助手 · 演示版 v2.1 · 后端 FastAPI + LangGraph
+  <!-- ============ 门户页脚 ============ -->
+  <footer class="portal-footer mt-8">
+    <div class="max-w-shell mx-auto px-4 sm:px-6 py-6">
+      <div class="footer-top pb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <p class="text-slate-800 font-semibold text-[15px]">福建省政策匹配助手</p>
+          <p class="text-slate-500 text-xs mt-0.5">政策检索 · 智能匹配 · 对话问答</p>
+        </div>
+        <nav class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs" aria-label="页脚导航">
+          <a href="/docs" target="_blank" rel="noopener">API 文档</a>
+          <a href="/health" target="_blank" rel="noopener">健康检查</a>
+          <a @click="switchTab('home')" class="cursor-pointer">返回首页</a>
+        </nav>
+      </div>
+      <div class="pt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-slate-400 text-xs">友情链接：</span>
+          <a class="flink" href="https://www.fujian.gov.cn/" target="_blank" rel="noopener">福建省人民政府</a>
+          <a class="flink" href="https://gxt.fujian.gov.cn/" target="_blank" rel="noopener">福建省工信厅</a>
+          <a class="flink" href="https://rst.fujian.gov.cn/" target="_blank" rel="noopener">福建省人社厅</a>
+          <a class="flink" href="https://kjt.fujian.gov.cn/" target="_blank" rel="noopener">福建省科技厅</a>
+        </div>
+        <p class="text-slate-400 text-xs">© 福建省政策匹配助手 · 演示版 · FastAPI + LangGraph</p>
+      </div>
+    </div>
   </footer>
 
 </body>
