@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -30,8 +32,10 @@ from app.agent.tools import (
     retrieve_policies,
     resolve_entity,
 )
+from app.config import settings
 from app.core.embedding_client import EmbeddingClient
 from app.core.llm_client import LLMClient
+from app.core.redis_client import cache_json_get, cache_json_set
 from app.core.vector_store import VectorStore
 from app.models.policy import Policy
 from app.services.matcher.match_pipeline import MatchPipeline
@@ -39,6 +43,16 @@ from app.services.profile.profile_service import ProfileService
 from app.services.profile.profile_vectorizer import ProfileVectorizer
 
 logger = logging.getLogger(__name__)
+
+
+def _profile_fingerprint(clean_profile: dict[str, Any]) -> str:
+    """画像指纹（资格判定缓存 key 用）：清洗后 profile 稳定序列化 → sha256 前 16 位。
+
+    指纹一致 ⇔ 发给 LLM 的画像输入一致，故可安全用作缓存 key；
+    画像关键字段变化 → 指纹变化 → 缓存自动失效。
+    """
+    payload = json.dumps(clean_profile, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass
@@ -316,9 +330,39 @@ def build_agent_graph(deps: AgentDeps):
                 "department": policy.department,
             }
         ]
-        items = await pipeline.fine_matcher.match_batch(profile, policies_data, user_type)
-        item = items[0] if items else {}
-        # 补元数据（仿 match_pipeline）
+
+        # 4a. 结果缓存：同一画像+同一政策在 TTL 内复用首次判定，规避 LLM 随机性导致
+        # 「问两次结论不一致」（如就业状态一次✅一次❌）。画像关键字段变化→指纹变→自动失效。
+        # Redis 不可用时 cache_json_get 返 None，退化为每次重算（即现状），不阻塞。
+        profile_fp = _profile_fingerprint(
+            pipeline.fine_matcher._clean_profile(profile, user_type)
+        )
+        cache_key = f"eligibility:{user_type}:{policy.policy_id}:{profile_fp}"
+        cached = await cache_json_get(cache_key)
+
+        if isinstance(cached, dict) and cached.get("item"):
+            # 命中：跳过两次 LLM 调用，复用首次的 item + suggestions
+            item = cached["item"]
+            suggestions = cached.get("suggestions") or {}
+            logger.info("资格判定命中缓存: %s", cache_key)
+        else:
+            items = await pipeline.fine_matcher.match_batch(
+                profile, policies_data, user_type
+            )
+            item = items[0] if items else {}
+            # 5. 改进建议（mock 下返回空，真实 LLM 调一次）
+            suggestions = await generate_eligibility_suggestions(
+                deps.llm, item, profile, user_type, policy.title
+            )
+            # 只缓存 LLM 决定的随机部分（item 核心 + suggestions）；元数据下面每次实时补，
+            # 保证 days_remaining 按当天刷新，不被缓存冻结。
+            await cache_json_set(
+                cache_key,
+                {"item": item, "suggestions": suggestions},
+                ttl_seconds=settings.ELIGIBILITY_CACHE_TTL,
+            )
+
+        # 补元数据（仿 match_pipeline；命中缓存也照常补，days_remaining 按当天刷新）
         item.setdefault("policy_id", policy.policy_id)
         item["policy_title"] = policy.title
         item["application_deadline"] = policy.expiry_date
@@ -328,11 +372,6 @@ def build_agent_graph(deps: AgentDeps):
             delta = (policy.expiry_date - date.today()).days
             days_remaining = max(0, delta) if delta >= 0 else 0
         item["days_remaining"] = days_remaining
-
-        # 5. 改进建议（mock 下返回空，真实 LLM 调一次）
-        suggestions = await generate_eligibility_suggestions(
-            deps.llm, item, profile, user_type, policy.title
-        )
 
         # 6. 渲染报告（含信息不足追问）
         answer = format_eligibility_report(item, policy.title, user_type, suggestions, source)

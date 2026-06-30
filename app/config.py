@@ -86,6 +86,10 @@ class Settings(BaseSettings):
 
     # ---- Agent ----
     AGENT_FALLBACK_TO_MOCK: bool = True  # LLM 不可用时是否使用规则兜底
+    # 资格判定（policy_eligibility）结果缓存 TTL（秒）。同一画像+同一政策在 TTL 内复用首次
+    # 判定，规避 LLM 随机性导致的「问两次结论不一致」（如就业状态一次满足一次不满足）。
+    # 画像关键字段变化 → 指纹变化 → 自动失效。Redis 不可用时退化为每次重算（不阻塞）。
+    ELIGIBILITY_CACHE_TTL: int = 3600
 
     # ---- API ----
     API_HOST: str = "0.0.0.0"

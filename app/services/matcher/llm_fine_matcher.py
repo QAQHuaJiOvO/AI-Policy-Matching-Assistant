@@ -146,7 +146,7 @@ class LLMFineMatcher:
             result = await asyncio.wait_for(
                 self.llm.chat_completion_json(
                     messages=messages,
-                    temperature=0.2,
+                    temperature=0.0,  # 匹配/判定属确定性场景，温度置 0 减少抖动
                     max_tokens=4096,
                 ),
                 timeout=settings.LLM_BATCH_TIMEOUT,
