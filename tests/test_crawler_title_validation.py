@@ -38,6 +38,7 @@ from app.services.crawler.base import (
 )
 from app.services.crawler.crawler_service import CrawlerService
 from app.services.crawler.parser import (
+    has_direct_benefit,
     is_valid_policy_title,
     recover_title_from_meta,
 )
@@ -117,33 +118,37 @@ class TestRecoverTitleFromMeta:
 # 落库闸：CrawlerService._run_source
 # ============================================================
 class _FakeBackend(PolicyCrawlerBackend):
-    """可控爬虫后端：fetch_list 返回预设条目，fetch_detail 按列表标题透传详情标题"""
+    """可控爬虫后端：fetch_list 返回预设条目，fetch_detail 按列表标题透传详情。
+
+    rows 每项为 ``(list_title, detail_title)`` 或 ``(list_title, detail_title, content)``；
+    未给 content 时默认「正文内容（非空）」（利好闸测试需传可控正文）。
+    """
 
     backend_name = "fake"
 
-    def __init__(self, titles: list[tuple[str, str]]):
-        # titles: [(list_title, detail_title), ...]
-        self._titles = titles
+    def __init__(self, rows: list[tuple]):
+        self._rows = rows
 
     async def fetch_list(self, source: PolicySource) -> list[PolicyListItem]:
         return [
             PolicyListItem(
-                title=t,
+                title=row[0],
                 url=f"http://fake/{i}",
                 source_name=source.name,
                 publish_date=date(2026, 1, 1),
             )
-            for i, (t, _) in enumerate(self._titles)
+            for i, row in enumerate(self._rows)
         ]
 
     async def fetch_detail(
         self, source: PolicySource, item: PolicyListItem
     ) -> Optional[PolicyDetailRaw]:
-        for t, dt in self._titles:
-            if t == item.title:
+        for row in self._rows:
+            if row[0] == item.title:
+                content = row[2] if len(row) > 2 else "正文内容（非空）"
                 return PolicyDetailRaw(
-                    title=dt,
-                    content="正文内容（非空）",
+                    title=row[1],
+                    content=content,
                     url=item.url,
                 )
         return None
@@ -189,7 +194,7 @@ async def test_run_source_drops_invalid_titles(session):
         ("2026-02-27", "2026-02-27"),  # 纯日期
         ("短", "短"),  # 过短
     ]
-    service = CrawlerService(session, backend=_FakeBackend(titles))
+    service = CrawlerService(session, backend=_FakeBackend(titles), benefit_filter=False)
     result = await service._run_source(_make_source(), max_detail=10)
 
     # 入库仅 1 条（正常那条）
@@ -214,7 +219,7 @@ async def test_run_source_detail_rescues_invalid_list_title(session):
     titles = [
         ("2026-02-27", "福建省关于支持制造业高质量发展的若干措施"),
     ]
-    service = CrawlerService(session, backend=_FakeBackend(titles))
+    service = CrawlerService(session, backend=_FakeBackend(titles), benefit_filter=False)
     result = await service._run_source(_make_source(), max_detail=10)
 
     rows = (await session.execute(select(Policy))).scalars().all()
@@ -222,3 +227,51 @@ async def test_run_source_detail_rescues_invalid_list_title(session):
     assert rows[0].title == "福建省关于支持制造业高质量发展的若干措施"
     assert result.new_written == 1
     assert result.skipped_invalid == 0
+
+
+# ============================================================
+# 利好闸：has_direct_benefit 纯函数 + _run_source 落库过滤
+# ============================================================
+def test_has_direct_benefit():
+    """标题或正文命中补贴/福利关键词 → True；都不命中或空输入 → False"""
+    # 标题命中（高新技术企业 + 奖励）
+    assert has_direct_benefit("福建省高新技术企业培育奖励办法", None) is True
+    # 正文命中（标题无关键词、正文有「补贴」，验证扫正文的必要性）
+    assert has_direct_benefit("关于促进就业的若干措施", "给予一次性就业补贴1万元") is True
+    # 都不命中（会议通知类，无直接补贴/福利）
+    assert has_direct_benefit("关于召开年度工作会议的通知", "定于3月1日召开会议") is False
+    # 空输入
+    assert has_direct_benefit(None, None) is False
+    assert has_direct_benefit("", "") is False
+
+
+async def test_run_source_filters_out_no_benefit(session):
+    """利好闸：命中补贴词入库；标题+正文都不命中 → skipped + no benefit keyword"""
+    rows = [
+        # 命中：标题无关键词、正文含「补助」（验证扫正文的价值）
+        (
+            "福建省关于支持制造业高质量发展的若干措施",
+            "福建省关于支持制造业高质量发展的若干措施",
+            "对符合条件的企业给予一次性补助100万元。",
+        ),
+        # 不命中：标题正文均无补贴/福利词（会议通知类）
+        (
+            "关于召开年度工作会议的通知",
+            "关于召开年度工作会议的通知",
+            "定于3月1日召开年度工作会议，请各部门准时参加。",
+        ),
+    ]
+    service = CrawlerService(session, backend=_FakeBackend(rows))
+    result = await service._run_source(_make_source(), max_detail=10)
+
+    # 仅命中那条入库
+    db_rows = (await session.execute(select(Policy))).scalars().all()
+    assert len(db_rows) == 1
+    assert db_rows[0].title == "福建省关于支持制造业高质量发展的若干措施"
+
+    # 计数 + 留痕
+    assert result.new_written == 1
+    assert result.skipped_no_benefit == 1
+    nobenefit = [it for it in result.items if it.message == "no benefit keyword"]
+    assert len(nobenefit) == 1
+    assert nobenefit[0].title == "关于召开年度工作会议的通知"

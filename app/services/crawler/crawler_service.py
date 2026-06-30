@@ -28,7 +28,7 @@ from app.models.policy import Policy
 from app.services.crawler.base import PolicyCrawlerBackend, PolicySource
 from app.services.crawler.dedup import DedupService
 from app.services.crawler.factory import get_crawler_backend
-from app.services.crawler.parser import is_valid_policy_title
+from app.services.crawler.parser import has_direct_benefit, is_valid_policy_title
 from app.services.crawler.source_loader import load_sources
 from app.utils.id_gen import gen_policy_id
 
@@ -77,6 +77,7 @@ class CrawlRunResult:
         self.new_written = 0
         self.skipped_duplicate = 0
         self.skipped_invalid = 0
+        self.skipped_no_benefit = 0
         self.failed = 0
         self.items: list[CrawlResultItem] = []
 
@@ -87,6 +88,7 @@ class CrawlRunResult:
             "new_written": self.new_written,
             "skipped_duplicate": self.skipped_duplicate,
             "skipped_invalid": self.skipped_invalid,
+            "skipped_no_benefit": self.skipped_no_benefit,
             "failed": self.failed,
             "items": [it.to_dict() for it in self.items],
         }
@@ -99,10 +101,14 @@ class CrawlerService:
         self,
         db: AsyncSession,
         backend: Optional[PolicyCrawlerBackend] = None,
+        benefit_filter: bool = True,
     ):
         self.db = db
         self.backend = backend or get_crawler_backend()
         self.dedup = DedupService(db)
+        # 利好闸开关：True=落库前用 BENEFIT_KEYWORDS 过滤无直接补贴/福利的政策。
+        # 测试标题闸时可传 False 关掉，避免与利好闸相互干扰。
+        self.benefit_filter = benefit_filter
 
     async def run_all(
         self,
@@ -213,6 +219,29 @@ class CrawlerService:
                     )
                     continue
 
+                # 利好闸：标题+正文均无补贴/福利关键词 → 跳过（宁缺毋滥，确保采到的
+                # 政策对个人/企业有直接帮助）。关键词源自设计 4.2 政策类型分类。
+                if self.benefit_filter and not has_direct_benefit(
+                    final_title, detail.content
+                ):
+                    result.skipped_no_benefit += 1
+                    logger.info(
+                        "源 %s 无直接补贴/福利关键词，丢弃: %r",
+                        source.name,
+                        final_title,
+                    )
+                    result.items.append(
+                        CrawlResultItem(
+                            title=final_title,
+                            source_url=detail.url or item.url,
+                            doc_number=detail.doc_number or item.doc_number,
+                            publish_date=detail.publish_date or item.publish_date,
+                            status="skipped",
+                            message="no benefit keyword",
+                        )
+                    )
+                    continue
+
                 policy = Policy(
                     policy_id=gen_policy_id(),
                     title=final_title,
@@ -261,12 +290,13 @@ class CrawlerService:
                 )
 
         logger.info(
-            "源 %s 完成: total=%d new=%d dup=%d inv=%d fail=%d",
+            "源 %s 完成: total=%d new=%d dup=%d inv=%d nobenefit=%d fail=%d",
             source.name,
             result.total_fetched,
             result.new_written,
             result.skipped_duplicate,
             result.skipped_invalid,
+            result.skipped_no_benefit,
             result.failed,
         )
         return result

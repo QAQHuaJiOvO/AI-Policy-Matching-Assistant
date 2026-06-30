@@ -3,7 +3,7 @@
 三层去重：
 - L1: doc_number 精确匹配
 - L2: title + department + publish_date 三字段精确匹配
-- L3: PG trigram 文本相似度去重（title > 0.3，±7 天窗口，仅 PG 可用）
+- L3: PG trigram 文本相似度去重（title > 0.6，±7 天窗口，仅 PG 可用）
 """
 
 from __future__ import annotations
@@ -22,7 +22,10 @@ from app.services.crawler.base import PolicyListItem
 logger = logging.getLogger(__name__)
 
 # L3 相似度阈值和窗口（天数）
-_TRGM_SIMILARITY_THRESHOLD = 0.3
+# 设计 4.4/11.5 写 0.9 是 tsvector 全文搜索语义；本实现用 pg_trgm similarity()
+# （对中文更实际，无需 zhparser 扩展）。pg_trgm 下 0.9 几乎只有标题逐字相同才命中
+# （≈关掉 L3），0.3 又偏松易误杀标题相近的不同政策；0.6 为折中阈值。
+_TRGM_SIMILARITY_THRESHOLD = 0.6
 _TRGM_DATE_WINDOW_DAYS = 7
 
 
