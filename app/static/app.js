@@ -763,12 +763,16 @@ function app() {
       // 占位 assistant 气泡：流式事件往里追加（content 打字机、policies/intent 分阶段）
       const placeholder = { role: 'assistant', content: '', intent: '', followups: [], policies: [], streaming: true };
       this.chat.messages.push(placeholder);
+      // 关键：必须从 messages 取出 Alpine 已 reactive 化的引用再传给流式处理。
+      // 若直接用上面的 placeholder 变量改 .content，改的是【原始对象】，绕过了响应式 Proxy，
+      // 视图收不到变更通知 —— AI 气泡会一直停在初始空串（表现为回复一片空白）。
+      const msg = this.chat.messages[this.chat.messages.length - 1];
       try {
-        await this._streamChat(body, placeholder);
+        await this._streamChat(body, msg);
       } catch (e) {
-        placeholder.content = (placeholder.content || '') + '\n⚠ 对话失败：' + e.message;
+        msg.content = (msg.content || '') + '\n⚠ 对话失败：' + e.message;
       } finally {
-        placeholder.streaming = false;
+        msg.streaming = false;
         this.loading.chat = false;
         this.$nextTick(() => this.scrollChat());
       }
