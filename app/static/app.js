@@ -590,11 +590,10 @@ function app() {
       }
     },
 
-    /** 匹配结果卡片点击：跳到政策库视图并弹出该政策详情 */
+    /** 匹配结果卡片点击：直接弹出该政策详情弹窗（不跳转视图） */
     openMatchedPolicy(item) {
       if (!item || !item.policy_id) return;
-      this.switchTab('policies');        // 切到政策库视图
-      this.openPolicy(item.policy_id);   // 拉详情 + 开弹窗（异步，无需 await）
+      this.openPolicy(item.policy_id);   // 拉详情 + 开弹窗
     },
 
     askEligibility(policy) {
