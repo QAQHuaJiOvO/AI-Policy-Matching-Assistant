@@ -208,7 +208,10 @@ function app() {
     matchResult: null,
     // 匹配进度面板状态（由 SSE stage / progress 事件驱动更新）
     matchProgress: { stage: '', label: '正在准备…', candidates: 0, matched: 0 },
-    loading: { match: false, saveMatch: false, policies: false, chat: false },
+    loading: { match: false, saveMatch: false, policies: false, chat: false, lookup: false },
+    // 工商信息预览弹窗（博查 AI 自动拉取）
+    lookupResult: null,
+    showLookupModal: false,
 
     // ---- 选项（模板引用） ----
     cityOptions: CITY_OPTIONS,
@@ -1103,6 +1106,58 @@ function app() {
         this.toast('创建失败：' + e.message, 'error');
         this.profilePage.loading = false;
       }
+    },
+
+    /** 调用博查 AI 拉取企业工商信息（信用代码优先，其次名称），弹出预览。
+     *  查不到不报错，提示用户手填。 */
+    async lookupEnterprise() {
+      const name = (this.form.profile.name || '').trim();
+      const creditCode = (this.form.profile.credit_code || '').trim();
+      if (!name && !creditCode) {
+        this.toast('请先填写企业名称或信用代码', 'error');
+        return;
+      }
+      this.loading.lookup = true;
+      try {
+        const params = new URLSearchParams();
+        if (creditCode) params.set('credit_code', creditCode);
+        else params.set('name', name);
+        const res = await api('/enterprises/lookup?' + params.toString());
+        if (!res.found) {
+          this.toast('未查到该企业的工商信息，请手动填写', 'info');
+          return;
+        }
+        this.lookupResult = res;
+        this.showLookupModal = true;
+      } catch (e) {
+        this.toast('拉取失败：' + e.message, 'error');
+      } finally {
+        this.loading.lookup = false;
+      }
+    },
+
+    /** 把预览的工商信息回填到匹配表单（数组字段转逗号分隔字符串）。 */
+    applyLookup() {
+      const r = this.lookupResult;
+      if (!r) { this.showLookupModal = false; return; }
+      const p = this.form.profile;
+      if (r.name) p.name = r.name;
+      if (r.credit_code) p.credit_code = r.credit_code;
+      if (r.legal_rep) p.legal_rep = r.legal_rep;
+      if (r.reg_capital != null) p.reg_capital = r.reg_capital;
+      if (r.establish_date) p.establish_date = r.establish_date;
+      if (r.operating_years != null) p.operating_years = r.operating_years;
+      if (r.reg_address) p.reg_address = r.reg_address;
+      if (r.industry_name) p.industry_name = r.industry_name;
+      if (r.industry_tags && r.industry_tags.length) p.industry_tags_str = r.industry_tags.join(',');
+      if (r.business_scope) p.business_scope_detail = r.business_scope;
+      // 补充字段（规模/资质/员工/营收）：博查能拉到，一并填入供用户确认
+      if (r.scale_level) p.scale_level = r.scale_level;
+      if (r.qualifications && r.qualifications.length) p.qualifications_str = r.qualifications.join(',');
+      if (r.employee_count != null) p.employee_count = r.employee_count;
+      if (r.revenue_estimate) p.revenue_estimate = r.revenue_estimate;
+      this.showLookupModal = false;
+      this.toast('已填入工商信息，请核对', 'success');
     },
 
     /** 登录后把 sessionStorage 的匿名匹配结果 + 对话迁移归档到当前用户 */

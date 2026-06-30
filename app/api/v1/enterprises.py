@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,6 +20,7 @@ from app.schemas.enterprise import (
     EnterpriseCreateRequest,
     EnterpriseCreateResponse,
     EnterpriseListResponse,
+    EnterpriseLookupResponse,
     EnterpriseResponse,
     EnterpriseUpdateRequest,
 )
@@ -27,6 +29,8 @@ from app.services.matcher.match_pipeline import MatchPipeline, trigger_recalc
 from app.services.profile.profile_service import ProfileService
 
 router = APIRouter(prefix="/enterprises", tags=["企业"])
+
+logger = logging.getLogger(__name__)
 
 
 @router.get("", response_model=EnterpriseListResponse)
@@ -62,6 +66,37 @@ async def list_enterprises(
         page_size=page_size,
         items=[EnterpriseResponse.model_validate(e) for e in rows],
     )
+
+
+@router.get("/lookup", response_model=EnterpriseLookupResponse)
+async def lookup_enterprise(
+    name: Optional[str] = Query(None, description="企业名称"),
+    credit_code: Optional[str] = Query(None, description="统一社会信用代码"),
+):
+    """查询企业工商信息（博查 AI，前端「自动拉取」预览用）
+
+    开放接口（无需登录）：遵循项目「读接口开放」约定，匹配页匿名也可用。
+    name / credit_code 二选一，信用代码优先；查不到返回 found=False（不报错），
+    前端据此提示用户手填。
+    """
+    name = name.strip() if name else None
+    credit_code = credit_code.strip() if credit_code else None
+    if not name and not credit_code:
+        raise HTTPException(
+            status_code=400, detail="请提供企业名称或统一社会信用代码"
+        )
+
+    service = get_enterprise_data_service()
+    try:
+        if credit_code:
+            data = await service.lookup_by_credit_code(credit_code)
+        else:
+            data = await service.lookup_by_name(name)
+    except EnterpriseNotFoundError as e:
+        logger.info("企业工商信息未命中: %s", e.query)
+        return EnterpriseLookupResponse(found=False)
+
+    return EnterpriseLookupResponse.model_validate({**data, "found": True})
 
 
 @router.post("", response_model=EnterpriseCreateResponse)

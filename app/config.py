@@ -69,7 +69,13 @@ class Settings(BaseSettings):
     VECTOR_STORE_BACKEND: str = "milvus"  # milvus / in_memory
 
     # ---- 企业数据源 ----
-    ENTERPRISE_DATA_BACKEND: str = "mock"  # mock / qichacha
+    # mock：内置 5 家示例企业；bocha：博查 AI 搜索（需 BOCHA_API_KEY，拉取真实工商信息）；
+    # qichacha：占位骨架（未实现）
+    ENTERPRISE_DATA_BACKEND: str = "mock"  # mock / bocha / qichacha
+    BOCHA_API_KEY: str = ""  # 博查 AI 开放平台 API Key（https://open.bocha.cn）
+    BOCHA_BASE_URL: str = "https://api.bocha.cn"
+    # 博查 ai-search 单次查询超时（秒）：含网络往返 + 博查侧大模型 answer 生成，给足缓冲
+    BOCHA_SEARCH_TIMEOUT: float = 30.0
 
     # ---- 爬虫 ----
     CRAWLER_BACKEND: str = "httpx"  # httpx / mock
@@ -117,6 +123,11 @@ class Settings(BaseSettings):
     def embedding_available(self) -> bool:
         """Embedding API Key 是否已配置"""
         return bool(self.EMBEDDING_API_KEY and self.EMBEDDING_API_KEY.strip())
+
+    @property
+    def bocha_available(self) -> bool:
+        """博查 API Key 是否已配置"""
+        return bool(self.BOCHA_API_KEY and self.BOCHA_API_KEY.strip())
 
     @property
     def use_mock_llm(self) -> bool:

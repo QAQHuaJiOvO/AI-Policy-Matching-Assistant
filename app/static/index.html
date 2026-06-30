@@ -144,6 +144,14 @@
 
             <!-- ===== 企业表单 ===== -->
             <div x-show="form.user_type === 'enterprise'" class="space-y-3">
+              <!-- 自动拉取工商信息（博查 AI） -->
+              <button type="button" @click="lookupEnterprise()"
+                :disabled="loading.lookup || (!form.profile.name && !form.profile.credit_code)"
+                :title="(!form.profile.name && !form.profile.credit_code) ? '请先填写企业名称或信用代码' : '从博查 AI 拉取工商信息'"
+                class="w-full px-4 py-2 rounded-xl bg-gov-50 text-gov-700 ring-1 ring-gov-200 hover:bg-gov-100 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium flex items-center justify-center gap-1.5 transition">
+                <span x-show="!loading.lookup">🔍 自动拉取工商信息</span>
+                <span x-show="loading.lookup">⏳ 正在从博查拉取…</span>
+              </button>
               <div class="field"><label>企业名称</label><input x-model="form.profile.name" placeholder="宁德时代新能源科技股份有限公司"></div>
               <div class="grid grid-cols-2 gap-3">
                 <div class="field"><label>信用代码</label><input x-model="form.profile.credit_code" placeholder="统一社会信用代码"></div>
@@ -1005,6 +1013,64 @@
         <button @click="anonHint.shown = false" class="flex-1 px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 text-sm">先逛逛</button>
         <button @click="anonHint.shown = false; openAuthModal('login')" class="flex-1 px-4 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium text-sm">去登录</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ============ 工商信息预览弹窗（博查 AI） ============ -->
+  <div x-show="showLookupModal" x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40"
+    @click.self="showLookupModal = false" x-cloak>
+    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+      <template x-if="lookupResult">
+        <div class="p-6">
+          <!-- 标题 + 关闭 -->
+          <div class="flex items-start justify-between gap-3 mb-1">
+            <div>
+              <h2 class="text-xl font-bold text-slate-800" x-text="lookupResult.name || '工商信息'"></h2>
+              <p class="text-xs text-slate-400 font-mono mt-0.5" x-show="lookupResult.credit_code" x-text="'统一社会信用代码：' + lookupResult.credit_code"></p>
+            </div>
+            <button @click="showLookupModal = false" class="text-slate-400 hover:text-slate-600 text-xl leading-none shrink-0">✕</button>
+          </div>
+          <p class="text-xs text-gov-600 mb-4">
+            数据来源：博查 AI<span x-show="lookupResult.data_source === 'mock'">（示例数据，未接真实源）</span>
+          </p>
+
+          <!-- 工商字段网格 -->
+          <div class="grid grid-cols-2 gap-x-5 gap-y-3 text-sm mb-4">
+            <div><span class="text-slate-400">法定代表人</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.legal_rep || '—'"></p></div>
+            <div><span class="text-slate-400">注册资本</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.reg_capital ? (Math.round(lookupResult.reg_capital/10000) + ' 万元') : '—'"></p></div>
+            <div><span class="text-slate-400">成立日期</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.establish_date ? (lookupResult.establish_date + (lookupResult.operating_years != null ? '（' + lookupResult.operating_years + ' 年）' : '')) : '—'"></p></div>
+            <div><span class="text-slate-400">经营状态</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.enterprise_status || '—'"></p></div>
+            <div class="col-span-2"><span class="text-slate-400">注册地址</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.reg_address || '—'"></p></div>
+            <div class="col-span-2"><span class="text-slate-400">行业</span><p class="font-medium text-slate-800 mt-0.5">
+              <span x-text="lookupResult.industry_name || '—'"></span>
+              <template x-if="lookupResult.industry_tags && lookupResult.industry_tags.length">
+                <span class="ml-2 text-xs text-slate-500" x-text="lookupResult.industry_tags.join('、')"></span>
+              </template>
+            </p></div>
+            <div><span class="text-slate-400">企业规模</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.scale_level || '—'"></p></div>
+            <div><span class="text-slate-400">员工人数</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.employee_count != null ? lookupResult.employee_count + ' 人' : '—'"></p></div>
+            <div class="col-span-2"><span class="text-slate-400">营收区间</span><p class="font-medium text-slate-800 mt-0.5" x-text="lookupResult.revenue_estimate || '—'"></p></div>
+            <template x-if="lookupResult.qualifications && lookupResult.qualifications.length">
+              <div class="col-span-2"><span class="text-slate-400">资质认定</span>
+                <div class="flex flex-wrap gap-1 mt-1">
+                  <template x-for="(q, i) in lookupResult.qualifications" :key="i">
+                    <span class="px-2 py-0.5 rounded bg-gov-50 text-gov-700 text-xs font-medium" x-text="q"></span>
+                  </template>
+                </div>
+              </div>
+            </template>
+            <div class="col-span-2" x-show="lookupResult.business_scope"><span class="text-slate-400">经营范围</span><p class="text-slate-700 mt-0.5 text-xs leading-relaxed" x-text="lookupResult.business_scope"></p></div>
+          </div>
+
+          <p class="text-xs text-slate-400 mb-4">请核对以上信息，确认后将填入表单（规模/资质等补充项也会一并填入，可再修改）。</p>
+
+          <!-- 操作按钮 -->
+          <div class="flex gap-2">
+            <button @click="showLookupModal = false" class="flex-1 px-4 py-2.5 rounded-xl ring-1 ring-slate-200 text-slate-600 hover:bg-slate-50 text-sm">取消</button>
+            <button @click="applyLookup()" class="flex-1 px-4 py-2.5 rounded-xl bg-gov-600 hover:bg-gov-700 text-white font-medium text-sm">填入表单</button>
+          </div>
+        </div>
+      </template>
     </div>
   </div>
 

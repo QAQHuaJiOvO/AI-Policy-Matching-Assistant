@@ -86,3 +86,31 @@ class EnterpriseListResponse(BaseModel):
     page: int = 1
     page_size: int = 20
     items: List[EnterpriseResponse] = Field(default_factory=list)
+
+
+class EnterpriseLookupResponse(BaseModel):
+    """企业工商信息查询响应（前端「自动拉取」预览用）
+
+    found=False 表示未查到（博查失败/无匹配），前端应提示用户手填。
+    工商核心字段可回填表单；scale_level 等补充字段仅作预览参考，不自动落库。
+    """
+
+    found: bool = Field(False, description="是否拉取到工商信息")
+    name: Optional[str] = None
+    credit_code: Optional[str] = None
+    legal_rep: Optional[str] = None
+    reg_capital: Optional[int] = Field(None, description="注册资本（元）")
+    establish_date: Optional[date] = None
+    operating_years: Optional[int] = None
+    reg_address: Optional[str] = None
+    industry_code: Optional[str] = None
+    industry_name: Optional[str] = None
+    industry_tags: List[str] = Field(default_factory=list)
+    enterprise_status: Optional[str] = None
+    business_scope: Optional[str] = None
+    # 预览参考字段（本次不自动落库，供用户在弹窗里参考/手动补到表单）
+    scale_level: Optional[str] = None
+    qualifications: List[str] = Field(default_factory=list)
+    employee_count: Optional[int] = None
+    revenue_estimate: Optional[str] = None
+    data_source: Optional[str] = None
