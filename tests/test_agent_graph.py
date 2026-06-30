@@ -135,3 +135,19 @@ async def test_graph_update_no_extracted_info(seeded, agent_deps_factory):
     assert result["intent"] == "profile_update"
     # 毕业年份需要"YYYY年毕业"格式，这里提取不到 -> 兜底文案
     assert result["answer"]
+
+
+@pytest.mark.asyncio
+async def test_graph_rhetorical_not_general(seeded, agent_deps_factory):
+    """反问句不应兜底 general（mock 走规则→policy_qa），不回身份介绍话术"""
+    async with seeded.sessionmaker() as s:
+        deps = agent_deps_factory(s)
+        result = await run_agent(
+            deps,
+            seeded.individual_user_id,
+            "individual",
+            "s8",
+            "政策库里不是有吗？",
+        )
+    assert result["intent"] == "policy_qa"
+    assert result["answer"]

@@ -369,7 +369,7 @@ async def test_agent_profile_update_persists(seeded, agent_deps_factory, monkeyp
 
     # 锁定 intent=profile_update + 让 extract_profile 返回非空字段，
     # 确保走到 update_individual + match_by_user_id + persist_results。
-    async def fake_classify(text, llm):
+    async def fake_classify(text, llm, history=None):
         return ("profile_update", 1.0)
 
     async def fake_extract(text, user_type, llm):

@@ -76,6 +76,29 @@ def _last_human_text(state: dict[str, Any]) -> str:
     return str(msgs[-1].content) if msgs else ""
 
 
+def _recent_history(
+    state: dict[str, Any], max_turns: int = 6
+) -> list[tuple[str, str]]:
+    """取最近几轮对话历史（不含当前 HumanMessage），供意图分类参考上下文。
+
+    反问/省略/指代句（「政策库里不是有吗」「那我能申请吗」「这条呢」）单看一句无法
+    判意图，需结合上文。返回 [(role, content), ...]，role ∈ {"user","assistant"}。
+    末尾的当前用户消息由 classify_intent 单独传入，这里只给真实历史。
+    """
+    msgs = state.get("messages") or []
+    prior = msgs[:-1] if msgs else []  # 排除最后一条（当前 HumanMessage）
+    out: list[tuple[str, str]] = []
+    for msg in prior:
+        content = str(getattr(msg, "content", "") or "").strip()
+        if not content:
+            continue
+        if isinstance(msg, HumanMessage):
+            out.append(("user", content))
+        elif isinstance(msg, AIMessage):
+            out.append(("assistant", content))
+    return out[-max_turns:]
+
+
 async def _generate_qa_answer(
     llm: LLMClient, query: str, policies: list[Policy]
 ) -> str:
@@ -155,7 +178,8 @@ def build_agent_graph(deps: AgentDeps):
             logger.info("意图识别: policy_eligibility (前端已选中政策，短路)")
             return {"intent": "policy_eligibility", "intent_confidence": 1.0}
         text = _last_human_text(state)
-        intent, conf = await classify_intent(text, deps.llm)
+        history = _recent_history(state)
+        intent, conf = await classify_intent(text, deps.llm, history=history)
         logger.info("意图识别: %s (conf=%.2f)", intent, conf)
         return {"intent": intent, "intent_confidence": conf}
 

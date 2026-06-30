@@ -19,6 +19,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.prompts import INTENT_PROMPT
 from app.core.embedding_client import EmbeddingClient
 from app.core.llm_client import LLMClient
 from app.core.vector_store import VectorStore
@@ -142,16 +143,45 @@ def rule_classify_intent(text: str) -> tuple[str, float]:
     return "general", 0.5
 
 
-async def classify_intent(text: str, llm: LLMClient) -> tuple[str, float]:
-    """意图分类：真实 LLM 优先，失败/mock 时规则兜底"""
+def _build_intent_messages(
+    text: str, history: Optional[list[tuple[str, str]]] = None
+) -> list[dict[str, str]]:
+    """构造意图分类 messages：system + 对话历史 + 当前用户消息。
+
+    history 为 ``(role, content)`` 列表；role 归一为 user/assistant，空内容跳过。
+    反问/省略/指代句脱离上下文无法定意图，需把上文一并喂给 LLM（见 INTENT_PROMPT 要点 0）。
+    """
+    messages: list[dict[str, str]] = [{"role": "system", "content": INTENT_PROMPT}]
+    for role, content in (history or []):
+        c = str(content or "").strip()
+        if not c:
+            continue
+        r = "assistant" if role in ("assistant", "ai") else "user"
+        messages.append({"role": r, "content": c})
+    messages.append({"role": "user", "content": text})
+    return messages
+
+
+async def classify_intent(
+    text: str,
+    llm: LLMClient,
+    history: Optional[list[tuple[str, str]]] = None,
+) -> tuple[str, float]:
+    """意图分类：真实 LLM 优先，失败/mock 时规则兜底。
+
+    history: 最近几轮对话 ``(role, content)``，role ∈ {"user","assistant"}。
+    反问/省略/指代句（「政策库里不是有吗」「那我能申请吗」「这条呢」）单看一句无法
+    定意图，需把上文喂给 LLM 结合判断；mock/规则路径不使用历史（规则只看当前文本）。
+
+    额外保险：真实 LLM 若判成最弱的 ``general``，再跑一次规则兜底——规则对闲聊先判
+    general，对含「吗/？」等问句信号的反问句判 policy_qa，能纠正 LLM 脱离上下文时
+    把政策相关反问误判为 general 的情况（见 INTENT_PROMPT 判别要点 0）。
+    """
     if llm.backend_name == "mock":
         return rule_classify_intent(text)
     try:
         result = await llm.chat_completion_json(
-            messages=[
-                {"role": "system", "content": __import__("app.agent.prompts", fromlist=["INTENT_PROMPT"]).INTENT_PROMPT},
-                {"role": "user", "content": text},
-            ],
+            messages=_build_intent_messages(text, history),
             temperature=0.0,
             max_tokens=128,
         )
@@ -162,6 +192,12 @@ async def classify_intent(text: str, llm: LLMClient) -> tuple[str, float]:
                 conf = float(conf)
             except (TypeError, ValueError):
                 conf = 0.6
+            # LLM 判 general（最弱）时回退规则：规则见反问/问句信号会判 policy_qa 等，
+            # 纠正 LLM 把「政策库里不是有吗」误判 general；规则也判 general（纯闲聊）则照旧。
+            if intent == "general":
+                r_intent, r_conf = rule_classify_intent(text)
+                if r_intent != "general":
+                    return r_intent, r_conf
             return intent, conf
         logger.warning("LLM 意图输出非法 %r，规则兜底", result)
     except Exception as e:
