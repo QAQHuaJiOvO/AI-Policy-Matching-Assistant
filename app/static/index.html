@@ -319,7 +319,10 @@
               </template>
 
               <template x-for="(item, idx) in displayMatches" :key="item.policy_id">
-                <div class="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-5">
+                <div class="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-5 cursor-pointer transition hover:ring-gov-400 hover:shadow-md"
+                     role="button" tabindex="0"
+                     @click="openMatchedPolicy(item)"
+                     @keydown.enter.prevent="openMatchedPolicy(item)">
                   <!-- 标题行：序号 + 标题(蓝) + 分数徽章 -->
                   <div class="flex items-center justify-between gap-3">
                     <div class="flex items-center gap-2 min-w-0">

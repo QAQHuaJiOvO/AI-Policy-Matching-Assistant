@@ -590,6 +590,13 @@ function app() {
       }
     },
 
+    /** 匹配结果卡片点击：跳到政策库视图并弹出该政策详情 */
+    openMatchedPolicy(item) {
+      if (!item || !item.policy_id) return;
+      this.switchTab('policies');        // 切到政策库视图
+      this.openPolicy(item.policy_id);   // 拉详情 + 开弹窗（异步，无需 await）
+    },
+
     askEligibility(policy) {
       // 从政策详情跳到智能助手，做单政策资格判定（匿名也可问，无画像时 Agent 会提示登录）
       if (!policy || !policy.policy_id) return;
