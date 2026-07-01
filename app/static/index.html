@@ -163,21 +163,57 @@
     </div>
   </header>
 
-  <main id="main" class="max-w-shell mx-auto px-4 sm:px-6 py-6">
+  <!-- ============ 首页全宽轮播图（查策网风格：贴边全宽、直角、外置指示点） ============ -->
+  <section x-show="tab === 'home'" x-cloak class="carousel-wrap"
+           role="region" aria-label="首页轮播图"
+           x-data="{
+             slides: [
+               { src: '/static/banners/banner-1.png', alt: '福建省政策匹配助手服务横幅（一）', tab: 'match' },
+               { src: '/static/banners/banner-2.png', alt: '福建省政策匹配助手服务横幅（二）', tab: 'policies' },
+               { src: '/static/banners/banner-3.png', alt: '福建省政策匹配助手服务横幅（三）', tab: 'chat' },
+               { src: '/static/banners/banner-4.png', alt: '福建省政策匹配助手服务横幅（四）', tab: 'overview' },
+             ],
+             cur: 0,
+             _timer: null,
+             go(i) { const n = this.slides.length; this.cur = (i % n + n) % n; },
+             next() { this.go(this.cur + 1); },
+             prev() { this.go(this.cur - 1); },
+             start() { this.stop(); this._timer = setInterval(() => this.next(), 5000); },
+             stop() { if (this._timer) { clearInterval(this._timer); this._timer = null; } },
+           }"
+           x-init="start()"
+           @mouseenter="stop()"
+           @mouseleave="start()">
+    <div class="carousel-viewport">
+      <!-- 叠加幻灯片：is-active 控制显隐 -->
+      <template x-for="(s, i) in slides" :key="i">
+        <img :src="s.src" :alt="s.alt"
+             class="carousel-slide" :class="i === cur ? 'is-active' : ''"
+             draggable="false"
+             :title="'前往' + (s.tab === 'match' ? '政策匹配' : s.tab === 'policies' ? '政策库' : s.tab === 'chat' ? '智能助手' : '数据概况')"
+             @click="switchTab(s.tab)">
+      </template>
 
-    <!-- ===================================================== -->
-    <!-- 视图零：门户首页                                        -->
-    <!-- ===================================================== -->
-    <section x-show="tab === 'home'" x-init="if(!policies.items.length) loadPolicies()" x-transition.opacity class="space-y-6">
+      <!-- 左右切换箭头 -->
+      <button type="button" class="carousel-arrow prev" @click="prev()" aria-label="上一张">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+      <button type="button" class="carousel-arrow next" @click="next()" aria-label="下一张">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
 
-      <!-- Hero + 分类搜索 -->
-      <div class="surface p-6 sm:p-9">
-        <div class="max-w-3xl">
-          <h2 class="text-[26px] sm:text-[30px] font-bold text-slate-900 leading-tight">福建省政策智能匹配服务</h2>
-          <p class="mt-2 text-[15px] text-slate-500">面向企业和个人的政策检索、画像匹配与对话问答，覆盖福建省及国家级相关政策。</p>
+      <!-- 底部搜索条（覆盖 banner 底部，半透明白底；精简自原 Hero，复用主搜索条样式） -->
+      <div class="carousel-hero" x-data="{ q: '', cat: 'all' }">
+        <!-- 进度指示点（置于搜索块上方） -->
+        <div class="carousel-dots" role="tablist" aria-label="轮播图导航">
+          <template x-for="(s, i) in slides" :key="i">
+            <button type="button" class="carousel-dot" :class="i === cur ? 'is-active' : ''"
+                    role="tab" :aria-selected="i === cur ? 'true' : 'false'"
+                    :aria-label="'切换到第 ' + (i + 1) + ' 张'" @click="go(i)"></button>
+          </template>
         </div>
-        <!-- 分类搜索条（接真实政策检索） -->
-        <div class="mt-6" x-data="{ q: '', cat: 'all' }">
+        <div class="carousel-hero-inner max-w-shell mx-auto px-4 sm:px-6">
+          <p class="ch-title hidden md:block">福建省政策智能匹配服务</p>
           <div class="cat-search">
             <div class="cat-search-tabs">
               <button type="button" class="cat-tab" :class="cat === 'all' ? 'is-active' : ''" @click="cat = 'all'">全部</button>
@@ -187,9 +223,17 @@
             <input x-model="q" @keydown.enter="policyFilter.keyword = q; policyFilter.target_audience = (cat === 'all' ? '' : cat); resetPolicyPage(); switchTab('policies'); loadPolicies()" placeholder="输入政策关键词，如 高新技术企业、创业补贴、人才安居" />
             <button type="button" @click="policyFilter.keyword = q; policyFilter.target_audience = (cat === 'all' ? '' : cat); resetPolicyPage(); switchTab('policies'); loadPolicies()"><svg class="icon"><use href="#i-search"/></svg>搜索</button>
           </div>
-          <p class="mt-2 text-xs text-slate-400">可按关键词与受众检索政策库，点击结果查看详情。</p>
         </div>
       </div>
+    </div>
+  </section>
+
+  <main id="main" class="max-w-shell mx-auto px-4 sm:px-6 py-6">
+
+    <!-- ===================================================== -->
+    <!-- 视图零：门户首页                                        -->
+    <!-- ===================================================== -->
+    <section x-show="tab === 'home'" x-init="if(!policies.items.length) loadPolicies()" x-transition.opacity class="space-y-6">
 
       <!-- 精选政策（表格） -->
       <div class="surface overflow-hidden">

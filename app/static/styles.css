@@ -387,3 +387,97 @@ textarea:focus-visible,
 
 /* 代码块等宽 */
 code, pre{ font-family:ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+
+/* ============ 首页全宽轮播图（查策网风格：贴边全宽 + 外置指示点）============ */
+/* 最外层：独立全宽区，贴浏览器左右边沿，无圆角无 border */
+.carousel-wrap{
+  position:relative;
+  width:100%;
+}
+/* 图片视口：全宽，比例匹配 banner 原图（≈3:1），配合 contain 整张完整显示不裁切；直角 */
+.carousel-viewport{
+  position:relative;
+  width:100%;
+  aspect-ratio:3 / 1;
+  overflow:hidden;
+  background:var(--surface-3);
+}
+/* 幻灯片叠加定位，opacity 淡入淡出 */
+.carousel-slide{
+  position:absolute; inset:0;
+  width:100%; height:100%;
+  object-fit:contain; object-position:center;
+  opacity:0;
+  transform:scale(1.02);
+  transition:opacity .6s ease, transform .6s ease;
+  cursor:pointer;
+  user-select:none;
+}
+.carousel-slide.is-active{ opacity:1; transform:scale(1); }
+
+/* 左右切换箭头（半透明白底，悬浮高亮；全宽下用 clamp 让箭头在大屏往里收）*/
+.carousel-arrow{
+  position:absolute; top:50%; transform:translateY(-50%);
+  width:42px; height:42px;
+  display:inline-flex; align-items:center; justify-content:center;
+  border-radius:50%;
+  background:rgba(255,255,255,.82);
+  color:var(--accent-strong);
+  border:1px solid var(--border);
+  box-shadow:0 2px 10px -2px rgba(15,23,42,.22);
+  font-size:20px;
+  transition:background-color .18s ease, color .18s ease, transform .12s ease;
+  z-index:2;
+}
+.carousel-arrow:hover{ background:#fff; color:var(--accent); }
+.carousel-arrow:active{ transform:translateY(-50%) scale(.94); }
+.carousel-arrow.prev{ left:clamp(12px, 4vw, 40px); }
+.carousel-arrow.next{ right:clamp(12px, 4vw, 40px); }
+
+/* 进度指示点：置于搜索条上方（hero 顶部内侧，激活态政务蓝）*/
+.carousel-dots{
+  display:flex; justify-content:center; align-items:center; gap:7px;
+  padding:6px 0 8px;
+}
+.carousel-dot{
+  width:8px; height:8px; padding:0;
+  border-radius:50%;
+  background:var(--border-strong);
+  border:none;
+  cursor:pointer;
+  transition:width .22s ease, background-color .22s ease;
+}
+.carousel-dot:hover{ background:var(--text-faint); }
+.carousel-dot.is-active{ width:22px; border-radius:5px; background:var(--accent); }
+
+/* 轮播图底部搜索条（覆盖 banner 底部，半透明白底修饰，让 banner 影影绰绰透出）*/
+.carousel-hero{
+  position:absolute; left:0; right:0; bottom:0;
+  z-index:3;
+  padding:0 0 14px;
+  background:rgba(255,255,255,0.6);
+  backdrop-filter:saturate(150%) blur(8px);
+  -webkit-backdrop-filter:saturate(150%) blur(8px);
+  border-top:1px solid rgba(255,255,255,0.55);
+  box-shadow:0 -8px 20px -12px rgba(15,23,42,.22);
+}
+.carousel-hero-inner{ display:flex; align-items:center; gap:16px; }
+.carousel-hero .ch-title{
+  font-size:15px; font-weight:700; color:var(--text);
+  white-space:nowrap; flex:0 0 auto; letter-spacing:.01em;
+}
+/* 半透明底上搜索条去掉强蓝阴影避免突兀，保留天蓝描边 */
+.carousel-hero .cat-search{ flex:1 1 auto; box-shadow:none; }
+
+/* 移动端：更方的比例（contain 完整显示，带上下留白）+ 更小的箭头 */
+@media (max-width:640px){
+  .carousel-viewport{ aspect-ratio:16 / 9; }
+  .carousel-arrow{ width:34px; height:34px; font-size:17px; }
+  .carousel-arrow.prev{ left:8px; }
+  .carousel-arrow.next{ right:8px; }
+}
+
+/* 尊重「减少动态效果」系统偏好 */
+@media (prefers-reduced-motion: reduce){
+  .carousel-slide{ transition:none; transform:none; }
+}
