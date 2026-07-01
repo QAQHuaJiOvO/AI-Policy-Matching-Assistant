@@ -381,3 +381,57 @@ async def test_import_anonymous_requires_auth(seeded, api_client):
         "/api/v1/auth/import-anonymous", json={"messages": []}
     )
     assert r.status_code == 401
+
+
+# ============================================================
+# 企业创建（工商同步失败回归：create_enterprise 漏写 await 曾致 500）
+# ============================================================
+async def test_create_enterprise_sync_failure_returns_200(
+    seeded, api_client, monkeypatch
+):
+    """工商同步失败（sync_info 无 completeness）→ 端点走 else 分支取完整度，
+    应返回 200 + 整数 profile_completeness。
+
+    回归 enterprises.py 中 `_get_completeness(...)` 漏写 await 的 bug：
+    该协程被直接塞入响应模型，Pydantic 校验失败抛 500。
+    触发条件为「sync_info 不含 completeness key」——而企业的 sync_info
+    从不含该 key，故每次创建企业都走 else 分支，并非仅工商失败时才崩。
+    """
+    import app.api.v1.enterprises as ent_mod
+    from app.core.exceptions import EnterpriseNotFoundError
+
+    token = (
+        await api_client.post(
+            "/api/v1/auth/register",
+            json={
+                "account": "13800138030",
+                "password": PWD,
+                "user_type": "enterprise",
+            },
+        )
+    ).json()["access_token"]
+
+    # mock 工商查询：让 sync_service.sync 抛 EnterpriseNotFoundError（模拟工商网查不到），
+    # 从而 sync_info 走「未找到」分支、不含 completeness key，精确复现 bug 路径。
+    class _FailingDataService:
+        async def lookup_by_name(self, name):
+            raise EnterpriseNotFoundError(name)
+
+        async def lookup_by_credit_code(self, credit_code):
+            raise EnterpriseNotFoundError(credit_code)
+
+    monkeypatch.setattr(
+        ent_mod, "get_enterprise_data_service", lambda: _FailingDataService()
+    )
+
+    r = await api_client.post(
+        "/api/v1/enterprises",
+        json={"name": "工商网查无此公司"},
+        headers=_auth(token),
+    )
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["enterprise_id"]  # 企业已创建
+    # 关键断言：完整度必须是 int，而非漏 await 时塞入的协程对象
+    assert isinstance(b["profile_completeness"], int)
+    assert any("未找到" in s for s in b["suggestions"])  # 工商同步确实失败了

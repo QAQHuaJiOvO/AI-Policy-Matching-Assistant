@@ -358,6 +358,14 @@ function app() {
     },
 
     setUserType(t) {
+      // 切到非绑定画像类型时即时提示：属探索性匹配，数据不会存回画像（保存时仍会二次拦截）
+      if (this.form.boundProfileId) {
+        const boundType = this.form.boundProfileId.startsWith('ent_') ? 'enterprise' : 'individual';
+        if (t !== boundType) {
+          this.toast(`已切换为${t === 'enterprise' ? '企业' : '个人'}探索性匹配，` +
+            `填写的数据不会存回您的${boundType === 'enterprise' ? '企业' : '个人'}画像`, 'info');
+        }
+      }
       this.form.user_type = t;
       this.matchResult = null;
     },
@@ -1067,7 +1075,16 @@ function app() {
     async saveMatchProfile() {
       const id = this.form.boundProfileId;
       if (!id) { this.toast('未绑定个人主页画像，无法保存', 'error'); return; }
-      const userType = this.form.user_type;
+      // 存回目标类型 = 绑定画像的真实类型（ID 前缀 ent_/ind_），即 PUT 的真实目标。
+      const userType = id.startsWith('ent_') ? 'enterprise' : 'individual';
+      // 拦截跨类型探索性匹配：用户把匹配类型切成了与绑定画像不同的类型
+      // （如个人账户绑个人画像却切到企业匹配，且 lookup 把企业名写进了 form.profile.name）。
+      // 此时表单数据类型与画像不符，强行保存会把脏数据（企业名→姓名）写进画像 → 必须拒绝。
+      if (this.form.user_type !== userType) {
+        this.toast(`当前为${this.form.user_type === 'enterprise' ? '企业' : '个人'}探索性匹配，` +
+          `与您绑定的${userType === 'enterprise' ? '企业' : '个人'}画像类型不符，无法保存`, 'error');
+        return;
+      }
       const body = this._buildUpdateBody(this.form.profile, userType);
       if (!Object.keys(body).length) { this.toast('没有可保存的字段', 'error'); return; }
       this.loading.saveMatch = true;

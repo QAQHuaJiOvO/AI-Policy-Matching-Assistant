@@ -142,7 +142,7 @@ async def create_enterprise(
         },
         profile_completeness=sync_info.get("completeness", 0)
         if "completeness" in sync_info
-        else _get_completeness(db, enterprise.user_id),
+        else await _get_completeness(db, enterprise.user_id),
         suggestions=sync_info.get("suggestions", []),
     )
 
